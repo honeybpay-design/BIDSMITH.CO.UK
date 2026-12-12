@@ -1,12 +1,12 @@
 # BidSmith release verification · 12 December 2026
 
-Baseline Git commit 1c28967. This change adds the FTS worker and the public-release search journey. Release decision: hold the closed preview. No Azure resource or DNS changes or payment activation have been verified or performed in this checkout.
+Baseline Git commit 1c28967. This change adds the FTS worker and the public-release search journey. Release decision: hold the closed preview. Azure Cloud Shell verification used read-only queries. DNS and live payments remain outside this release.
 
 | Stage | Implemented and evidence | Remaining acceptance |
 |---|---|---|
-| 01 Infrastructure | Existing deployment scripts target UK South. Handover names subscription Bidsmith, rg-bidsmith-uk-prod, acrbidsmithh93e18288 and bidsmith-foundation. | Verify actual inventory, revisions, monitoring and costs in Azure. |
-| 02 Foundation | React/Vite, FastAPI, managed-identity PostgreSQL configuration. Local build and foundation API tests pass. | Verify private preview URL and running revision. |
-| 03 Models | Existing smoke script calls bidsmith-worker, bidsmith-master and bidsmith-embedding. Prior smoke success is owner-supplied. | Verify Azure deployment versions, identities, quotas and current calls. |
+| 01 Infrastructure | Existing deployment scripts target UK South. Handover names subscription Bidsmith, rg-bidsmith-uk-prod, acrbidsmithh93e18288 and bidsmith-foundation. | Live inventory confirmed PostgreSQL bidsmith-pg-93e18288 (16, Ready, public network access Disabled), Document Intelligence di-bidsmith-93e18288 and private endpoints. Monitoring configuration and cost review remain open. |
+| 02 Foundation | React/Vite, FastAPI, managed-identity PostgreSQL configuration. Local build and foundation API tests pass. | Confirmed bidsmith-foundation Running with latest ready revision bidsmith-foundation--y3hvhpr. Preview request and release-to-commit mapping remain unverified. |
+| 03 Models | Existing smoke script calls bidsmith-worker, bidsmith-master and bidsmith-embedding. Azure reports Succeeded for all three deployments and for the latest bidsmith-ai-smoke job execution. | Verify model versions, quota and production workflow usage. |
 | 04 CDM and dataset | Migration 001 applied to disposable PostgreSQL 16.2. FTS returned 59 rows across three pages for 6 January 2025 UTC; 57 distinct stored revisions. Partial-run replay, successful checkpoint reuse, dump, restore and title search verified. | Full historical backfill, recurring schedule, Azure RLS and restore drill. |
 | 05 Documents | Existing CDM includes files, extractions and citations. | Upload, scanning, OCR, page citations, embedding and retrieval acceptance. |
 | 06 AI and compliance | Smoke script and schema exist. | Product orchestration, human approval, authoritative tracker updates and audit verification. |
