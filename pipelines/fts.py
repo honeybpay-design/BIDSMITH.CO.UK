@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 BASE='https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages'
 
-def normalize(package, source_url=BASE):
+def normalize(package, source_url=BASE, *, dumps=json.dumps):
     if not isinstance(package.get('releases'), list):
         raise ValueError('Missing OCDS releases array')
     rows=[]
@@ -14,7 +14,7 @@ def normalize(package, source_url=BASE):
             raise ValueError('Missing OCDS identity/date')
         date=datetime.fromisoformat(release['date'].replace('Z','+00:00'))
         if date.tzinfo is None: raise ValueError('Missing date timezone')
-        raw=json.dumps(release,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False)
+        raw=dumps(release,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False)
         rows.append(dict(source='find-a-tender',ocid=release['ocid'],release_id=release['id'],published_at=release['date'],sha256=hashlib.sha256(raw.encode()).hexdigest(),source_url=source_url,raw=release))
     return rows
 

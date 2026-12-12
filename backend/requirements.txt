@@ -5,3 +5,4 @@ httpx==0.28.1
 PyJWT[crypto]>=2.10,<3
 psycopg[binary]>=3.2,<4
 azure-identity>=1.19,<2
+simplejson==4.3.0

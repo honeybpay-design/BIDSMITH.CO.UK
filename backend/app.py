@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Literal
 import httpx, jwt
-from fastapi import FastAPI, Request, HTTPException, Response
+from fastapi import FastAPI, Request, HTTPException, Response, Query
 from fastapi.responses import RedirectResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -88,7 +88,13 @@ def ready():
     except Exception:return JSONResponse({'status':'database_unavailable'},503)
     return {'status':'foundation_ready','mode':MODE,'production_ready':False}
 @app.get('/v1/opportunities')
-def opportunities():return {'sample':True,'items':json.loads((ROOT/'sample.json').read_text())}
+def opportunities(q: str = Query('', max_length=200), limit: int = Query(25, ge=1, le=100),
+                  offset: int = Query(0, ge=0)):
+    if MODE == 'local':
+        return {'sample': True, 'items': json.loads((ROOT/'sample.json').read_text())}
+    from backend.opportunities import search
+    with tx() as conn:
+        return search(conn, q, limit, offset)
 @app.get('/v1/auth/login')
 def login(req:Request,return_to:str=''):
     if MODE=='local':

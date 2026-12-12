@@ -3,6 +3,8 @@ import * as api from "../lib/api.js";
 import { Container, Eyebrow, StatusPill } from "../components/ui.jsx";
 import { Link } from "react-router";
 
+import ReleaseSearch from "./ReleaseSearch.tsx";
+
 const filters = ["All", "Goods", "Services", "Works"];
 
 export default function Preview() {
@@ -29,6 +31,7 @@ export default function Preview() {
       </Container></section>
     );
   }
+  if (!isSample) return <ReleaseSearch />;
   if (tenders.length === 0) {
     return (
       <section><Container className="py-24 text-center text-lg text-muted">No opportunities to show yet.</Container></section>
