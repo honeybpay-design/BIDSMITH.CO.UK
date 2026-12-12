@@ -1,0 +1,80 @@
+// Production data layer for the hand-off package: talks only to the BidSmith API (FastAPI).
+// Base URL comes from VITE_API_URL (public value, set in .env). Nothing is hard-coded.
+//
+// Routes used (see README-HANDOFF.md):
+//   GET  /v1/opportunities            POST /v1/bids   GET /v1/bids   PATCH|DELETE /v1/bids/{id}
+//   GET  /v1/me                       GET  /v1/auth/login   POST /v1/auth/logout
+//   proposed: /v1/team-members (CRUD), POST /v1/early-access
+const API = String(import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+// Empty base means same-origin FastAPI; no preview fallback.
+export const usingApi = true;
+
+class ApiError extends Error {
+  constructor(status, body) {
+    super(`API request failed (${status})`);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+async function request(path, { method = "GET", body } = {}) {
+  const res = await fetch(`${API}${path}`, {
+    method,
+    credentials: "include",
+    headers: {
+      Accept: "application/json",
+      "X-Correlation-Id": globalThis.crypto?.randomUUID?.() || String(Date.now()),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data;
+}
+
+const items = (r) => (Array.isArray(r) ? r : r?.items ?? []);
+let apiUser = null;
+
+export const auth = {
+  usingApi,
+  current: () => apiUser,
+  async restore() {
+    try { apiUser = await request("/v1/me"); } catch { apiUser = null; }
+    return apiUser;
+  },
+  startSignIn() {
+    window.location.href = `${API}/v1/auth/login?return_to=${encodeURIComponent(window.location.href)}`;
+  },
+  async signOut() {
+    await request("/v1/auth/logout", { method: "POST" });
+    apiUser = null;
+  },
+};
+
+const resource = (path) => ({
+  list: async () => items(await request(path)),
+  create: (data) => request(path, { method: "POST", body: data }),
+  update: (id, data) => request(`${path}/${encodeURIComponent(id)}`, { method: "PATCH", body: data }),
+  remove: (id) => request(`${path}/${encodeURIComponent(id)}`, { method: "DELETE" }),
+});
+
+export const bids = resource("/v1/bids");
+export const team = resource("/v1/team-members");
+
+export const opportunities = {
+  async list() { const r = await request("/v1/opportunities"); return { sample: r.sample === true, items: items(r) }; },
+};
+
+export const earlyAccess = {
+  submit: (values) => request("/v1/early-access", { method: "POST", body: values }),
+};
+
+export const profile = {
+  async update(data) { apiUser = await request("/v1/me", { method: "PATCH", body: data }); return apiUser; },
+};
+
+export const priceAlerts = {
+  submit: (values) => request("/v1/price-alerts", { method: "POST", body: values }),
+};

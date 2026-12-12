@@ -1,0 +1,192 @@
+"""BidSmith foundation: explicit sandbox or closed Azure pilot; no AI claims."""
+import os, json, time, secrets, hashlib, base64, re
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Literal
+import httpx, jwt
+from fastapi import FastAPI, Request, HTTPException, Response
+from fastapi.responses import RedirectResponse, FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, select, insert, update, delete, event
+
+ROOT=Path(__file__).parent
+MODE=os.getenv('BIDSMITH_MODE','closed')
+ORIGIN=os.getenv('PUBLIC_ORIGIN','http://127.0.0.1:8000').rstrip('/')
+OIDC=os.getenv('OIDC_DISCOVERY_URL','')
+CLIENT=os.getenv('OIDC_CLIENT_ID','')
+SECRET=os.getenv('OIDC_CLIENT_SECRET','')
+COOKIE='bs_session'
+# No cloud SQLite fallback. Closed mode exposes only public sample data and health.
+engine=None
+if MODE=='local':
+    if urlsplit(ORIGIN).hostname not in ('127.0.0.1','localhost'): raise RuntimeError('Local mode requires loopback')
+    engine=create_engine('sqlite:///'+os.getenv('LOCAL_DB',str(ROOT/'sandbox.sqlite')),connect_args={'check_same_thread':False})
+elif MODE=='azure':
+    from sqlalchemy.engine import URL
+    from azure.identity import ManagedIdentityCredential
+    host=os.environ['PGHOST']; user=os.environ['PGUSER']; identity=os.environ['AZURE_CLIENT_ID']
+    if not (ORIGIN.startswith('https://') and OIDC.startswith('https://') and CLIENT and SECRET): raise RuntimeError('Azure requires HTTPS and complete Entra configuration')
+    engine=create_engine(URL.create('postgresql+psycopg',username=user,host=host,database=os.getenv('PGDATABASE','bidsmith'),query={'sslmode':'verify-full','sslrootcert':'/etc/ssl/certs/ca-certificates.crt'}),pool_pre_ping=True,pool_recycle=1800)
+    credential=ManagedIdentityCredential(client_id=identity)
+    @event.listens_for(engine,'do_connect')
+    def token(dialect,conn_rec,cargs,cparams): cparams['password']=credential.get_token('https://ossrdbms-aad.database.windows.net/.default').token
+elif MODE!='closed': raise RuntimeError('Unknown mode')
+meta=MetaData()
+records=Table('bs_records',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False,index=True),Column('kind',String(32),nullable=False),Column('payload',Text,nullable=False))
+sessions=Table('bs_sessions',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False),Column('expires',BigInteger,nullable=False))
+flows=Table('bs_flows',meta,Column('id',String(64),primary_key=True),Column('payload',Text,nullable=False),Column('expires',BigInteger,nullable=False))
+audit=Table('bs_audit',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False),Column('action',String(64),nullable=False),Column('target',String(64),nullable=False),Column('created',String(40),nullable=False))
+if MODE=='local': meta.create_all(engine)
+app=FastAPI(title='BidSmith Foundation',docs_url=None,redoc_url=None,openapi_url=None)
+def now(): return datetime.now(timezone.utc).isoformat()
+def uid(): return secrets.token_hex(16)
+def digest(x): return hashlib.sha256(x.encode()).hexdigest()
+def fail(code,msg): raise HTTPException(code,msg)
+@contextmanager
+def tx():
+    if engine is None: fail(503,'Pilot not enabled')
+    with engine.begin() as c: yield c
+
+def audit_event(c,owner,action,target): c.execute(insert(audit).values(id=uid(),owner=owner,action=action,target=target,created=now()))
+def put(c,owner,kind,data,id=None):
+    id=id or uid(); data={**data,'id':id}; c.execute(insert(records).values(id=id,owner=owner,kind=kind,payload=json.dumps(data)));return data
+def get(c,owner,kind,id):
+    s=c.execute(select(records.c.payload).where(records.c.owner==owner,records.c.kind==kind,records.c.id==id)).scalar_one_or_none()
+    if s is None: fail(404,'Not found')
+    return json.loads(s)
+def save(c,owner,kind,id,data): c.execute(update(records).where(records.c.owner==owner,records.c.kind==kind,records.c.id==id).values(payload=json.dumps(data)))
+def list_for(c,owner,kind): return [json.loads(x) for x in c.execute(select(records.c.payload).where(records.c.owner==owner,records.c.kind==kind)).scalars()]
+def actor(req,c):
+    key=req.cookies.get(COOKIE,''); owner=c.execute(select(sessions.c.owner).where(sessions.c.id==digest(key),sessions.c.expires>int(time.time()))).scalar_one_or_none()
+    if not owner: fail(401,'Sign in required')
+    return owner
+
+def cookie(res,key): res.set_cookie(COOKIE,key,httponly=True,secure=MODE!='local',samesite='lax',max_age=3600,path='/')
+def sign_in(c,owner,profile,res):
+    found=c.execute(select(records.c.id).where(records.c.id==owner,records.c.kind=='profile')).scalar_one_or_none()
+    if not found: put(c,owner,'profile',profile,owner)
+    key=secrets.token_urlsafe(32);c.execute(insert(sessions).values(id=digest(key),owner=owner,expires=int(time.time())+3600));cookie(res,key); audit_event(c,owner,'login',owner)
+
+@app.middleware('http')
+async def protections(req:Request,call_next):
+    if req.url.path.startswith('/v1/') and req.method in ('POST','PATCH','DELETE','PUT') and req.headers.get('origin')!=ORIGIN:
+        return JSONResponse({'detail':'Origin not permitted'},403)
+    res=await call_next(req)
+    res.headers['X-Robots-Tag']='noindex, nofollow';res.headers['X-Content-Type-Options']='nosniff';res.headers['Referrer-Policy']='no-referrer';res.headers['X-Frame-Options']='DENY'
+    if req.url.path.startswith('/v1/') or req.url.path.startswith('/health'):res.headers['Cache-Control']='no-store'
+    return res
+@app.get('/health/live')
+def live():return {'status':'alive','mode':MODE,'production_ready':False}
+@app.get('/health/ready')
+def ready():
+    if MODE=='closed':return JSONResponse({'status':'closed','production_ready':False},503)
+    try:
+        with tx() as c:c.execute(select(records.c.id).limit(1))
+    except Exception:return JSONResponse({'status':'database_unavailable'},503)
+    return {'status':'foundation_ready','mode':MODE,'production_ready':False}
+@app.get('/v1/opportunities')
+def opportunities():return {'sample':True,'items':json.loads((ROOT/'sample.json').read_text())}
+@app.get('/v1/auth/login')
+def login(req:Request,return_to:str=''):
+    if MODE=='local':
+        # Synthetic persona only. Two fixed identities for isolation tests.
+        who='b' if req.query_params.get('persona')=='b' else 'a'; owner=digest('synthetic-'+who)
+        res=RedirectResponse('/workspace',303)
+        with tx() as c:sign_in(c,owner,{'name':'Sandbox '+who.upper(),'email':who+'@example.invalid','organisation':'Synthetic organisation '+who.upper()},res)
+        return res
+    if MODE!='azure': fail(503,'Entra sign-in is not configured')
+    config=httpx.get(OIDC,timeout=10).raise_for_status().json(); state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    with tx() as c:c.execute(insert(flows).values(id=digest(state),payload=json.dumps({'nonce':nonce,'verifier':verifier}),expires=int(time.time())+600))
+    url=config['authorization_endpoint']+'?'+urlencode({'client_id':CLIENT,'response_type':'code','redirect_uri':ORIGIN+'/v1/auth/callback','scope':'openid profile email','state':state,'nonce':nonce,'code_challenge':challenge,'code_challenge_method':'S256'})
+    res=RedirectResponse(url,303);res.set_cookie('bs_flow',state,httponly=True,secure=True,samesite='lax',max_age=600);return res
+@app.get('/v1/auth/callback')
+def callback(req:Request,code:str='',state:str=''):
+    if MODE!='azure' or not code or not state or not secrets.compare_digest(state,req.cookies.get('bs_flow','')):fail(400,'Invalid login flow')
+    with tx() as c:
+        raw=c.execute(delete(flows).where(flows.c.id==digest(state),flows.c.expires>int(time.time())).returning(flows.c.payload)).scalar_one_or_none()
+    if not raw:fail(400,'Expired login flow')
+    f=json.loads(raw)
+    try:
+        cfg=httpx.get(OIDC,timeout=10).raise_for_status().json()
+        tokens=httpx.post(cfg['token_endpoint'],data={'grant_type':'authorization_code','client_id':CLIENT,'client_secret':SECRET,'code':code,'redirect_uri':ORIGIN+'/v1/auth/callback','code_verifier':f['verifier']},timeout=15).raise_for_status().json()
+        t=tokens['id_token']; key=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10).get_signing_key_from_jwt(t).key
+        claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=cfg['issuer'],options={'require':['exp','iat','sub','iss','aud','nonce']})
+        if claims['nonce']!=f['nonce']: raise ValueError('nonce')
+    except Exception:fail(401,'Identity verification failed')
+    owner=digest(claims['iss']+'|'+claims['sub']);res=RedirectResponse('/workspace',303)
+    email=claims.get('email') or (claims.get('emails') or [''])[0];name=claims.get('name') or email or 'Member'
+    with tx() as c:sign_in(c,owner,{'name':str(name)[:100],'email':str(email)[:254],'organisation':''},res)
+    res.delete_cookie('bs_flow');return res
+@app.post('/v1/auth/logout',status_code=204)
+def logout(req:Request):
+    with tx() as c:c.execute(delete(sessions).where(sessions.c.id==digest(req.cookies.get(COOKIE,''))))
+    res=Response(status_code=204);res.delete_cookie(COOKIE,path='/');return res
+class Model(BaseModel):model_config=ConfigDict(extra='forbid')
+class Profile(Model):
+    name:str|None=Field(None,max_length=100);organisation:str|None=Field(None,max_length=150);job_title:str|None=Field(None,max_length=100);notify_deadlines:bool|None=None;notify_team:bool|None=None;notify_product:bool|None=None
+@app.get('/v1/me')
+def me(req:Request):
+    with tx() as c:o=actor(req,c);return get(c,o,'profile',o)
+@app.patch('/v1/me')
+def patch_me(req:Request,data:Profile):
+    with tx() as c:o=actor(req,c);p=get(c,o,'profile',o);p.update(data.model_dump(exclude_none=True));save(c,o,'profile',o,p);audit_event(c,o,'profile.update',o);return p
+Status=Literal['Considering','Drafting','In review','Submitted','Awarded','Not awarded']
+Role=Literal['Owner','Bid Manager','Writer','Reviewer','Viewer']
+class Bid(Model):
+    title:str=Field(min_length=1,max_length=200);buyer:str=Field('',max_length=200);deadline:str=Field('',max_length=40);status:Status='Considering';lead:str=Field('',max_length=100)
+class BidPatch(Model):
+    title:str|None=Field(None,min_length=1,max_length=200);buyer:str|None=Field(None,max_length=200);deadline:str|None=Field(None,max_length=40);status:Status|None=None;lead:str|None=Field(None,max_length=100)
+class Member(Model):
+    name:str=Field(min_length=1,max_length=100);email:str=Field(min_length=3,max_length=254);role:Role='Viewer'
+class MemberPatch(Model):
+    name:str|None=Field(None,min_length=1,max_length=100);email:str|None=Field(None,min_length=3,max_length=254);role:Role|None=None
+# Directory roles are labels only, not membership or delegated permissions.
+def validate_fields(d):
+    if 'deadline' in d and d['deadline']:
+        try:datetime.fromisoformat(d['deadline'].replace('Z','+00:00'))
+        except ValueError:fail(422,'Invalid deadline')
+    if 'email' in d and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',d['email']):fail(422,'Invalid email')
+def resource(path,kind,create_model,patch_model):
+    def ls(req:Request):
+        with tx() as c:o=actor(req,c);return {'items':list_for(c,o,kind)}
+    def create(req:Request,data):
+        d=data.model_dump();validate_fields(d)
+        with tx() as c:o=actor(req,c);p=put(c,o,kind,{**d,'created':now()});audit_event(c,o,kind+'.create',p['id']);return p
+    def patch(req:Request,id:str,data):
+        d=data.model_dump(exclude_none=True);validate_fields(d)
+        with tx() as c:o=actor(req,c);p=get(c,o,kind,id);p.update(d);save(c,o,kind,id,p);audit_event(c,o,kind+'.update',id);return p
+    def remove(req:Request,id:str):
+        with tx() as c:o=actor(req,c);get(c,o,kind,id);c.execute(delete(records).where(records.c.owner==o,records.c.kind==kind,records.c.id==id));audit_event(c,o,kind+'.delete',id)
+        return Response(status_code=204)
+    create.__annotations__['data']=create_model;patch.__annotations__['data']=patch_model
+    app.add_api_route(path,ls,methods=['GET']);app.add_api_route(path,create,methods=['POST'],status_code=201);app.add_api_route(path+'/{id}',patch,methods=['PATCH']);app.add_api_route(path+'/{id}',remove,methods=['DELETE'],status_code=204)
+resource('/v1/bids','bid',Bid,BidPatch);resource('/v1/team-members','directory',Member,MemberPatch)
+class Enquiry(Model):
+    name:str=Field(min_length=1,max_length=100);email:str=Field(max_length=254);organisation:str=Field('',max_length=200);role:str=Field('',max_length=100);org_size:str=Field('',max_length=100);bids_per_year:str=Field('',max_length=100);message:str=Field('',max_length=2000)
+class Alert(Model):
+    name:str=Field(min_length=1,max_length=100);email:str=Field(max_length=254)
+# No public data collection until rate limiting, retention and privacy controls are reviewed.
+def form(kind,data):
+    if MODE!='local':fail(503,'Public forms are disabled during pilot setup')
+    d=data.model_dump();validate_fields(d)
+    with tx() as c:put(c,'synthetic-public',kind,d)
+    return {'accepted':True,'sandbox':True}
+@app.post('/v1/early-access',status_code=201)
+def enquiry(data:Enquiry):return form('enquiry',data)
+@app.post('/v1/price-alerts',status_code=201)
+def alert(data:Alert):return form('alert',data)
+@app.api_route('/v1/{rest:path}',methods=['GET','POST','PATCH','DELETE','PUT'])
+def unknown(rest:str):fail(404,'Not implemented in this foundation')
+DIST=Path(os.getenv('WEB_DIST',str(ROOT.parent/'web'/'dist')))
+if (DIST/'assets').is_dir():app.mount('/assets',StaticFiles(directory=DIST/'assets'),name='assets')
+if (DIST/'static').is_dir():app.mount('/static',StaticFiles(directory=DIST/'static'),name='static')
+@app.get('/{path:path}')
+def web(path:str):
+    p=(DIST/path).resolve()
+    if p.is_relative_to(DIST.resolve()) and p.is_file():return FileResponse(p)
+    if (DIST/'index.html').is_file():return FileResponse(DIST/'index.html')
+    fail(503,'Frontend not built')

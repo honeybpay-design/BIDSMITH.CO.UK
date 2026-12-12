@@ -1,0 +1,5 @@
+...............                                                          [100%]
+15 passed in 0.56s
+Closed mode: 5 checks passed
+
+Frontend build blocked: npm registry DNS EAI_AGAIN. 12/12 referenced static assets exist. Bash syntax checked.
