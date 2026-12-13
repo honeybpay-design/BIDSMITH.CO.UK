@@ -15,10 +15,10 @@ NONCE = "nonce-value"
 FLOW = "BidSmith-SignUp_SignIn"
 
 
-def discovery():
+def discovery(issuer=None):
     root = f"https://{TENANT}.ciamlogin.com/{TENANT}/oauth2/v2.0"
     return {
-        "issuer": expected_issuer(TENANT),
+        "issuer": issuer or expected_issuer(TENANT),
         "authorization_endpoint": root + "/authorize",
         "token_endpoint": root + "/token",
         "jwks_uri": f"https://{TENANT}.ciamlogin.com/{TENANT}/discovery/v2.0/keys",
@@ -80,6 +80,14 @@ def test_wrong_customer_domain_rejected():
 
 def test_valid_discovery():
     validate_discovery_document(discovery(), TENANT, DOMAIN)
+
+
+def test_discovery_issuer_with_trailing_slash_is_used_exactly():
+    issuer = expected_issuer(TENANT) + "/"
+    validate_discovery_document(discovery(issuer), TENANT, DOMAIN)
+    c = claims()
+    c["iss"] = issuer
+    validate_claims(c, TENANT, CLIENT, NONCE, issuer=issuer)
 
 
 def test_wrong_discovery_issuer_rejected():
@@ -146,7 +154,10 @@ def test_invalid_claims_rejected(key, value):
         validate_claims(c, TENANT, CLIENT, NONCE)
 
 
-def test_audience_array_supported():
+def test_audience_array_requires_authorised_party():
     c = claims()
     c["aud"] = [CLIENT, "other"]
+    with pytest.raises(ValueError):
+        validate_claims(c, TENANT, CLIENT, NONCE)
+    c["azp"] = CLIENT
     validate_claims(c, TENANT, CLIENT, NONCE)
