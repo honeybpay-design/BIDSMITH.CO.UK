@@ -146,7 +146,7 @@ def main():
 
     del token
     print("STAGE08_DB_MIGRATION_PASS version=004_entra_identity rls=FORCED")
-    print("No customer membership or role was created.")
+    print("Migration installs policies only; customer organisation and Owner membership are created after a verified sign-up.")
 
 
 if __name__ == "__main__":
