@@ -39,7 +39,8 @@ def main():
         connect_timeout=15,
     ) as conn:
         role = conn.execute(
-            "SELECT rolsuper,rolcreatedb,rolcreaterole,rolbypassrls "
+            "SELECT rolsuper,rolcreatedb,rolcreaterole,rolbypassrls,"
+            "pg_has_role(rolname,'azure_pg_admin','MEMBER') "
             "FROM pg_roles WHERE rolname='id-bidsmith-api'"
         ).fetchone()
         if role is None or any(role):
@@ -111,6 +112,13 @@ def main():
         if policies != expected_policies:
             raise RuntimeError("Stage08 policy verification failed: " +
                                ", ".join(sorted(expected_policies - policies)))
+
+        identity_grants = conn.execute(
+            "SELECT has_table_privilege('id-bidsmith-api','identity.users','SELECT'),"
+            "has_table_privilege('id-bidsmith-api','identity.users','INSERT')"
+        ).fetchone()
+        if identity_grants != (True, True):
+            raise RuntimeError("Stage08 verified identity table grants are incomplete")
 
         grants = conn.execute(
             "SELECT has_table_privilege('id-bidsmith-api','public.bs_records','SELECT'),"
