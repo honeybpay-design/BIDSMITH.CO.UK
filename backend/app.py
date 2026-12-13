@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request, HTTPException, Response, Query
 from fastapi.responses import RedirectResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, select, insert, update, delete, event, text
+from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, Uuid, select, insert, update, delete, event, text
 from backend.entra_auth import (validate_config, validate_discovery_document, validate_claims, build_authorization_url)
 
 ROOT=Path(__file__).parent
@@ -43,7 +43,7 @@ elif MODE in ('azure','catalog'):
 elif MODE!='closed': raise RuntimeError('Unknown mode')
 meta=MetaData()
 records=Table('bs_records',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False,index=True),Column('kind',String(32),nullable=False),Column('payload',Text,nullable=False))
-sessions=Table('bs_sessions',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False),Column('expires',BigInteger,nullable=False),Column('user_id',String(36)),Column('tenant_id',String(36)))
+sessions=Table('bs_sessions',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False),Column('expires',BigInteger,nullable=False),Column('user_id',Uuid(as_uuid=True)),Column('tenant_id',Uuid(as_uuid=True)))
 flows=Table('bs_flows',meta,Column('id',String(64),primary_key=True),Column('payload',Text,nullable=False),Column('expires',BigInteger,nullable=False))
 audit=Table('bs_audit',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False),Column('action',String(64),nullable=False),Column('target',String(64),nullable=False),Column('created',String(40),nullable=False))
 if MODE=='local': meta.create_all(engine)
@@ -93,14 +93,14 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
         c.execute(text("INSERT INTO identity.users(issuer,subject) VALUES (:issuer,:subject) ON CONFLICT (issuer,subject) DO NOTHING"),{'issuer':issuer,'subject':subject})
         identity_id=c.execute(text('SELECT id FROM identity.users WHERE issuer=:issuer AND subject=:subject'),{'issuer':issuer,'subject':subject}).scalar_one_or_none()
         if identity_id is None: fail(500,'Identity mapping unavailable')
-        user_id=str(identity_id)
+        user_id=identity_id
         c.execute(text("SELECT set_config('bidsmith.user_id',:user_id,true)"),{'user_id':user_id})
         membership=c.execute(text(
             "SELECT tenant_id,role FROM identity.memberships "
             "WHERE user_id=:user_id AND active ORDER BY tenant_id LIMIT 1"
         ),{'user_id':user_id}).one_or_none()
         if membership is None:
-            tenant_id=str(uuid.uuid4())
+            tenant_id=uuid.uuid4()
             org_name=(organisation or '').strip()[:150]
             if not org_name:
                 org_name=(str(profile.get('name') or 'My')[:100] + "'s workspace")[:150]
@@ -113,7 +113,7 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
             ),{'tenant_id':tenant_id,'user_id':user_id})
             role='owner'
         else:
-            tenant_id=str(membership[0])
+            tenant_id=membership[0]
             role=str(membership[1])
             c.execute(text("SELECT set_config('bidsmith.tenant',:tenant_id,true)"),{'tenant_id':tenant_id})
             org_name=c.execute(text("SELECT name FROM identity.organisations WHERE id=:tenant_id"),
