@@ -24,11 +24,12 @@ engine=None
 if MODE=='local':
     if urlsplit(ORIGIN).hostname not in ('127.0.0.1','localhost'): raise RuntimeError('Local mode requires loopback')
     engine=create_engine('sqlite:///'+os.getenv('LOCAL_DB',str(ROOT/'sandbox.sqlite')),connect_args={'check_same_thread':False})
-elif MODE=='azure':
+elif MODE in ('azure','catalog'):
     from sqlalchemy.engine import URL
     from azure.identity import ManagedIdentityCredential
     host=os.environ['PGHOST']; user=os.environ['PGUSER']; identity=os.environ['AZURE_CLIENT_ID']
-    if not (ORIGIN.startswith('https://') and OIDC.startswith('https://') and CLIENT and SECRET): raise RuntimeError('Azure requires HTTPS and complete Entra configuration')
+    if MODE=='azure' and not (ORIGIN.startswith('https://') and OIDC.startswith('https://') and CLIENT and SECRET): raise RuntimeError('Azure requires HTTPS and complete Entra configuration')
+    if MODE=='catalog' and user!='id-bidsmith-api': raise RuntimeError('Catalog requires the read-only API identity')
     engine=create_engine(URL.create('postgresql+psycopg',username=user,host=host,database=os.getenv('PGDATABASE','bidsmith'),query={'sslmode':'verify-full','sslrootcert':'/etc/ssl/certs/ca-certificates.crt'}),pool_pre_ping=True,pool_recycle=1800)
     credential=ManagedIdentityCredential(client_id=identity)
     @event.listens_for(engine,'do_connect')
@@ -47,7 +48,7 @@ def digest(x): return hashlib.sha256(x.encode()).hexdigest()
 def fail(code,msg): raise HTTPException(code,msg)
 @contextmanager
 def tx():
-    if engine is None: fail(503,'Pilot not enabled')
+    if engine is None or MODE=='catalog': fail(503,'Pilot not enabled')
     with engine.begin() as c: yield c
 
 def audit_event(c,owner,action,target): c.execute(insert(audit).values(id=uid(),owner=owner,action=action,target=target,created=now()))
@@ -82,7 +83,7 @@ async def protections(req:Request,call_next):
 def live():return {'status':'alive','mode':MODE,'production_ready':False}
 @app.get('/health/ready')
 def ready():
-    if MODE=='closed':return JSONResponse({'status':'closed','production_ready':False},503)
+    if MODE in ('closed','catalog'):return JSONResponse({'status':MODE,'production_ready':False},503)
     try:
         with tx() as c:c.execute(select(records.c.id).limit(1))
     except Exception:return JSONResponse({'status':'database_unavailable'},503)
@@ -90,9 +91,18 @@ def ready():
 @app.get('/v1/opportunities')
 def opportunities(q: str = Query('', max_length=200), limit: int = Query(25, ge=1, le=100),
                   offset: int = Query(0, ge=0)):
-    if MODE == 'local':
+    if MODE in ('local','closed'):
         return {'sample': True, 'items': json.loads((ROOT/'sample.json').read_text())}
     from backend.opportunities import search
+    if MODE=='catalog':
+        if offset>10000: fail(422,'Offset exceeds preview limit')
+        try:
+            with engine.begin() as conn:
+                conn.exec_driver_sql('SET TRANSACTION READ ONLY')
+                conn.exec_driver_sql("SET LOCAL statement_timeout = '5000ms'")
+                return search(conn,q,limit,offset)
+        except Exception:
+            fail(503,'Notice register unavailable')
     with tx() as conn:
         return search(conn, q, limit, offset)
 @app.get('/v1/auth/login')

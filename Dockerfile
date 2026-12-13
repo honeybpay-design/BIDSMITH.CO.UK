@@ -14,6 +14,9 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && useradd --create-home
 COPY backend/ ./backend/
 COPY --from=web-build /src/dist ./web/dist
 COPY pipelines/ ./pipelines/
+# Runtime source must be readable by the unprivileged user even when build context uses umask 077.
+RUN chmod -R a+rX /app/backend /app/pipelines /app/web/dist
 USER 10001
+RUN python -c "from pipelines.sync import sync; from backend.app import app"
 EXPOSE 8000
 CMD ["uvicorn","backend.app:app","--host","0.0.0.0","--port","8000","--no-access-log"]
