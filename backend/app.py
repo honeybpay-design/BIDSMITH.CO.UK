@@ -76,7 +76,7 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None):
         if not issuer or not subject: fail(401,'Incomplete verified identity')
         c.execute(text("SELECT set_config('bidsmith.actor',:actor,true)"),{'actor':owner})
         c.execute(text("INSERT INTO identity.users(issuer,subject) VALUES (:issuer,:subject) ON CONFLICT (issuer,subject) DO NOTHING"),{'issuer':issuer,'subject':subject})
-        identity_id=c.execute(select(text('id')).select_from(text('identity.users')).where(text('issuer=:issuer AND subject=:subject')),{'issuer':issuer,'subject':subject}).scalar_one_or_none()
+        identity_id=c.execute(text('SELECT id FROM identity.users WHERE issuer=:issuer AND subject=:subject'),{'issuer':issuer,'subject':subject}).scalar_one_or_none()
         if identity_id is None: fail(500,'Identity mapping unavailable')
     found=c.execute(select(records.c.id).where(records.c.id==owner,records.c.kind=='profile')).scalar_one_or_none()
     if not found: put(c,owner,'profile',profile,owner)
