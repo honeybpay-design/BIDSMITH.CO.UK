@@ -45,7 +45,12 @@ export const auth = {
     return apiUser;
   },
   startSignIn() {
-    window.location.href = `${API}/v1/auth/login?return_to=${encodeURIComponent(window.location.href)}`;
+    window.location.href = `${API}/v1/auth/login?intent=signin`;
+  },
+  startSignUp(organisation = "") {
+    const query = new URLSearchParams({ intent: "signup" });
+    if (organisation.trim()) query.set("organisation", organisation.trim().slice(0, 150));
+    window.location.href = `${API}/v1/auth/login?${query.toString()}`;
   },
   async signOut() {
     await request("/v1/auth/logout", { method: "POST" });
