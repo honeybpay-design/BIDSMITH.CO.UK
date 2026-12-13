@@ -1,0 +1,41 @@
+# BidSmith CI - Azure Pipelines (replaces GitHub Actions)
+trigger:
+  branches:
+    include:
+      - main
+      - stage08/ciam-customer-identity
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+jobs:
+  - job: python_tests
+    displayName: python-tests
+    steps:
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: '3.12'
+        displayName: Use Python 3.12
+      - script: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pytest
+        displayName: Install dependencies
+      - script: pytest -q tests
+        displayName: Run tests
+  - job: frontend_build
+    displayName: frontend-build
+    steps:
+      - task: NodeTool@0
+        inputs:
+          versionSpec: '22.x'
+        displayName: Use Node 22
+      - script: npm ci
+        workingDirectory: web
+        displayName: npm ci
+      - script: npm run build
+        workingDirectory: web
+        displayName: npm run build
