@@ -10,27 +10,27 @@ CREATE POLICY bs_entra_user_insert ON identity.users
  );
 GRANT INSERT ON identity.users TO "id-bidsmith-api";
 
-CREATE TABLE public.bs_records(
+CREATE TABLE IF NOT EXISTS public.bs_records(
  id varchar(64) PRIMARY KEY,
  owner varchar(64) NOT NULL,
  kind varchar(32) NOT NULL,
  payload text NOT NULL
 );
-CREATE INDEX ix_bs_records_owner ON public.bs_records(owner);
+CREATE INDEX IF NOT EXISTS ix_bs_records_owner ON public.bs_records(owner);
 
-CREATE TABLE public.bs_sessions(
+CREATE TABLE IF NOT EXISTS public.bs_sessions(
  id varchar(64) PRIMARY KEY,
  owner varchar(64) NOT NULL,
  expires bigint NOT NULL
 );
 
-CREATE TABLE public.bs_flows(
+CREATE TABLE IF NOT EXISTS public.bs_flows(
  id varchar(64) PRIMARY KEY,
  payload text NOT NULL,
  expires bigint NOT NULL
 );
 
-CREATE TABLE public.bs_audit(
+CREATE TABLE IF NOT EXISTS public.bs_audit(
  id varchar(64) PRIMARY KEY,
  owner varchar(64) NOT NULL,
  action varchar(64) NOT NULL,
@@ -85,6 +85,7 @@ CREATE POLICY bs_audit_insert_self ON public.bs_audit
  FOR INSERT TO "id-bidsmith-api"
  WITH CHECK (owner=current_setting('bidsmith.actor',true));
 
+REVOKE ALL ON public.bs_records,public.bs_sessions,public.bs_flows,public.bs_audit FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO "id-bidsmith-api";
 GRANT SELECT,INSERT,UPDATE,DELETE ON public.bs_records TO "id-bidsmith-api";
 GRANT SELECT,INSERT,DELETE ON public.bs_sessions TO "id-bidsmith-api";
