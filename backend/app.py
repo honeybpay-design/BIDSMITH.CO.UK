@@ -10,7 +10,8 @@ from fastapi import FastAPI, Request, HTTPException, Response, Query
 from fastapi.responses import RedirectResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, select, insert, update, delete, event
+from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, select, insert, update, delete, event, text
+from backend.entra_auth import validate_config, validate_discovery_document, validate_claims
 
 ROOT=Path(__file__).parent
 MODE=os.getenv('BIDSMITH_MODE','closed')
@@ -18,6 +19,8 @@ ORIGIN=os.getenv('PUBLIC_ORIGIN','http://127.0.0.1:8000').rstrip('/')
 OIDC=os.getenv('OIDC_DISCOVERY_URL','')
 CLIENT=os.getenv('OIDC_CLIENT_ID','')
 SECRET=os.getenv('OIDC_CLIENT_SECRET','')
+TENANT_ID=os.getenv('ENTRA_TENANT_ID','').strip().lower()
+EXPECTED_ISSUER=f'https://login.microsoftonline.com/{TENANT_ID}/v2.0' if TENANT_ID else ''
 COOKIE='bs_session'
 # No cloud SQLite fallback. Closed mode exposes only public sample data and health.
 engine=None
@@ -28,7 +31,9 @@ elif MODE in ('azure','catalog'):
     from sqlalchemy.engine import URL
     from azure.identity import ManagedIdentityCredential
     host=os.environ['PGHOST']; user=os.environ['PGUSER']; identity=os.environ['AZURE_CLIENT_ID']
-    if MODE=='azure' and not (ORIGIN.startswith('https://') and OIDC.startswith('https://') and CLIENT and SECRET): raise RuntimeError('Azure requires HTTPS and complete Entra configuration')
+    if MODE=='azure':
+        if not (ORIGIN.startswith('https://') and CLIENT and SECRET and TENANT_ID): raise RuntimeError('Azure requires HTTPS, client credentials and ENTRA_TENANT_ID')
+        validate_config(TENANT_ID,OIDC)
     if MODE=='catalog' and user!='id-bidsmith-api': raise RuntimeError('Catalog requires the read-only API identity')
     engine=create_engine(URL.create('postgresql+psycopg',username=user,host=host,database=os.getenv('PGDATABASE','bidsmith'),query={'sslmode':'verify-full','sslrootcert':'/etc/ssl/certs/ca-certificates.crt'}),pool_pre_ping=True,pool_recycle=1800)
     credential=ManagedIdentityCredential(client_id=identity)
@@ -66,7 +71,13 @@ def actor(req,c):
     return owner
 
 def cookie(res,key): res.set_cookie(COOKIE,key,httponly=True,secure=MODE!='local',samesite='lax',max_age=3600,path='/')
-def sign_in(c,owner,profile,res):
+def sign_in(c,owner,profile,res,issuer=None,subject=None):
+    if issuer is not None or subject is not None:
+        if not issuer or not subject: fail(401,'Incomplete verified identity')
+        c.execute(text("SELECT set_config('bidsmith.actor',:actor,true)"),{'actor':owner})
+        c.execute(text("INSERT INTO identity.users(issuer,subject) VALUES (:issuer,:subject) ON CONFLICT (issuer,subject) DO NOTHING"),{'issuer':issuer,'subject':subject})
+        identity_id=c.execute(select(text('id')).select_from(text('identity.users')).where(text('issuer=:issuer AND subject=:subject')),{'issuer':issuer,'subject':subject}).scalar_one_or_none()
+        if identity_id is None: fail(500,'Identity mapping unavailable')
     found=c.execute(select(records.c.id).where(records.c.id==owner,records.c.kind=='profile')).scalar_one_or_none()
     if not found: put(c,owner,'profile',profile,owner)
     key=secrets.token_urlsafe(32);c.execute(insert(sessions).values(id=digest(key),owner=owner,expires=int(time.time())+3600));cookie(res,key); audit_event(c,owner,'login',owner)
@@ -114,7 +125,7 @@ def login(req:Request,return_to:str=''):
         with tx() as c:sign_in(c,owner,{'name':'Sandbox '+who.upper(),'email':who+'@example.invalid','organisation':'Synthetic organisation '+who.upper()},res)
         return res
     if MODE!='azure': fail(503,'Entra sign-in is not configured')
-    config=httpx.get(OIDC,timeout=10).raise_for_status().json(); state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
+    config=httpx.get(OIDC,timeout=10).raise_for_status().json(); validate_discovery_document(config,TENANT_ID); state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     with tx() as c:c.execute(insert(flows).values(id=digest(state),payload=json.dumps({'nonce':nonce,'verifier':verifier}),expires=int(time.time())+600))
     url=config['authorization_endpoint']+'?'+urlencode({'client_id':CLIENT,'response_type':'code','redirect_uri':ORIGIN+'/v1/auth/callback','scope':'openid profile email','state':state,'nonce':nonce,'code_challenge':challenge,'code_challenge_method':'S256'})
@@ -128,14 +139,15 @@ def callback(req:Request,code:str='',state:str=''):
     f=json.loads(raw)
     try:
         cfg=httpx.get(OIDC,timeout=10).raise_for_status().json()
+        validate_discovery_document(cfg,TENANT_ID)
         tokens=httpx.post(cfg['token_endpoint'],data={'grant_type':'authorization_code','client_id':CLIENT,'client_secret':SECRET,'code':code,'redirect_uri':ORIGIN+'/v1/auth/callback','code_verifier':f['verifier']},timeout=15).raise_for_status().json()
         t=tokens['id_token']; key=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10).get_signing_key_from_jwt(t).key
-        claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=cfg['issuer'],options={'require':['exp','iat','sub','iss','aud','nonce']})
-        if claims['nonce']!=f['nonce']: raise ValueError('nonce')
+        claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=EXPECTED_ISSUER,options={'require':['exp','iat','sub','iss','aud','nonce']})
+        validate_claims(claims,TENANT_ID,CLIENT,f['nonce'])
     except Exception:fail(401,'Identity verification failed')
     owner=digest(claims['iss']+'|'+claims['sub']);res=RedirectResponse('/workspace',303)
     email=claims.get('email') or (claims.get('emails') or [''])[0];name=claims.get('name') or email or 'Member'
-    with tx() as c:sign_in(c,owner,{'name':str(name)[:100],'email':str(email)[:254],'organisation':''},res)
+    with tx() as c:sign_in(c,owner,{'name':str(name)[:100],'email':str(email)[:254],'organisation':''},res,issuer=claims['iss'],subject=claims['sub'])
     res.delete_cookie('bs_flow');return res
 @app.post('/v1/auth/logout',status_code=204)
 def logout(req:Request):
