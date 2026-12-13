@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, select, insert, update, delete, event, text
-from backend.entra_auth import (validate_config, validate_discovery_document, validate_claims, build_authorization_url, expected_issuer)
+from backend.entra_auth import (validate_config, validate_discovery_document, validate_claims, build_authorization_url)
 
 ROOT=Path(__file__).parent
 MODE=os.getenv('BIDSMITH_MODE','closed')
@@ -22,7 +22,6 @@ SECRET=os.getenv('OIDC_CLIENT_SECRET','')
 TENANT_ID=os.getenv('ENTRA_TENANT_ID','').strip().lower()
 TENANT_DOMAIN=os.getenv('ENTRA_TENANT_DOMAIN','').strip().lower()
 USER_FLOW=os.getenv('ENTRA_USER_FLOW','').strip()
-EXPECTED_ISSUER=expected_issuer(TENANT_ID) if TENANT_ID else ''
 COOKIE='bs_session'
 # No cloud SQLite fallback. Closed mode exposes only public sample data and health.
 engine=None
@@ -150,8 +149,8 @@ def callback(req:Request,code:str='',state:str=''):
         validate_discovery_document(cfg,TENANT_ID,TENANT_DOMAIN)
         tokens=httpx.post(cfg['token_endpoint'],data={'grant_type':'authorization_code','client_id':CLIENT,'client_secret':SECRET,'code':code,'redirect_uri':ORIGIN+'/v1/auth/callback','code_verifier':f['verifier']},timeout=15).raise_for_status().json()
         t=tokens['id_token']; key=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10).get_signing_key_from_jwt(t).key
-        claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=EXPECTED_ISSUER,options={'require':['exp','iat','sub','iss','aud','nonce']})
-        validate_claims(claims,TENANT_ID,CLIENT,f['nonce'])
+        claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=cfg['issuer'],options={'require':['exp','iat','sub','iss','aud','nonce']})
+        validate_claims(claims,TENANT_ID,CLIENT,f['nonce'],issuer=cfg['issuer'])
     except Exception:fail(401,'Identity verification failed')
     owner=digest(claims['iss']+'|'+claims['sub']);res=RedirectResponse('/workspace',303)
     email=claims.get('email') or (claims.get('emails') or [''])[0];name=claims.get('name') or email or 'Member'
