@@ -52,6 +52,12 @@ def now(): return datetime.now(timezone.utc).isoformat()
 def uid(): return secrets.token_hex(16)
 def digest(x): return hashlib.sha256(x.encode()).hexdigest()
 def fail(code,msg): raise HTTPException(code,msg)
+def set_db_context(c,name,value):
+    # PostgreSQL transaction-local settings drive production RLS. SQLite is used
+    # only by the isolated local test harness and has no set_config() function.
+    if c.dialect.name == 'postgresql':
+        c.execute(text("SELECT set_config(:setting_name,:setting_value,true)"),
+                  {'setting_name':name,'setting_value':str(value)})
 @contextmanager
 def tx():
     if engine is None or MODE=='catalog': fail(503,'Pilot not enabled')
@@ -68,15 +74,15 @@ def save(c,owner,kind,id,data): c.execute(update(records).where(records.c.owner=
 def list_for(c,owner,kind): return [json.loads(x) for x in c.execute(select(records.c.payload).where(records.c.owner==owner,records.c.kind==kind)).scalars()]
 def actor(req,c):
     key=req.cookies.get(COOKIE,''); session_id=digest(key)
-    c.execute(text("SELECT set_config('bidsmith.session_id',:session_id,true)"),{'session_id':session_id})
+    set_db_context(c,'bidsmith.session_id',session_id)
     row=c.execute(select(sessions.c.owner,sessions.c.user_id,sessions.c.tenant_id).where(
         sessions.c.id==session_id,sessions.c.expires>int(time.time())
     )).one_or_none()
     if not row: fail(401,'Sign in required')
     owner,user_id,tenant_id=row
-    c.execute(text("SELECT set_config('bidsmith.actor',:actor,true)"),{'actor':owner})
-    c.execute(text("SELECT set_config('bidsmith.user_id',:user_id,true)"),{'user_id':str(user_id or '')})
-    c.execute(text("SELECT set_config('bidsmith.tenant',:tenant_id,true)"),{'tenant_id':str(tenant_id or '')})
+    set_db_context(c,'bidsmith.actor',owner)
+    set_db_context(c,'bidsmith.user_id',user_id or '')
+    set_db_context(c,'bidsmith.tenant',tenant_id or '')
     if MODE=='azure' and (not user_id or not tenant_id):
         fail(403,'Active workspace membership required')
     return owner
@@ -89,12 +95,12 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
         if not issuer or not subject: fail(401,'Incomplete verified identity')
         expected_owner=digest(issuer+'|'+subject)
         if not secrets.compare_digest(owner,expected_owner): fail(401,'Identity mapping mismatch')
-        c.execute(text("SELECT set_config('bidsmith.actor',:actor,true)"),{'actor':owner})
+        set_db_context(c,'bidsmith.actor',owner)
         c.execute(text("INSERT INTO identity.users(issuer,subject) VALUES (:issuer,:subject) ON CONFLICT (issuer,subject) DO NOTHING"),{'issuer':issuer,'subject':subject})
         identity_id=c.execute(text('SELECT id FROM identity.users WHERE issuer=:issuer AND subject=:subject'),{'issuer':issuer,'subject':subject}).scalar_one_or_none()
         if identity_id is None: fail(500,'Identity mapping unavailable')
         user_id=identity_id
-        c.execute(text("SELECT set_config('bidsmith.user_id',:user_id,true)"),{'user_id':str(user_id)})
+        set_db_context(c,'bidsmith.user_id',user_id)
         membership=c.execute(text(
             "SELECT tenant_id,role FROM identity.memberships "
             "WHERE user_id=:user_id AND active ORDER BY tenant_id LIMIT 1"
@@ -104,7 +110,7 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
             org_name=(organisation or '').strip()[:150]
             if not org_name:
                 org_name=(str(profile.get('name') or 'My')[:100] + "'s workspace")[:150]
-            c.execute(text("SELECT set_config('bidsmith.tenant',:tenant_id,true)"),{'tenant_id':str(tenant_id)})
+            set_db_context(c,'bidsmith.tenant',tenant_id)
             c.execute(text("INSERT INTO identity.organisations(id,name) VALUES (:tenant_id,:name)"),
                       {'tenant_id':tenant_id,'name':org_name})
             c.execute(text(
@@ -115,7 +121,7 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
         else:
             tenant_id=membership[0]
             role=str(membership[1])
-            c.execute(text("SELECT set_config('bidsmith.tenant',:tenant_id,true)"),{'tenant_id':str(tenant_id)})
+            set_db_context(c,'bidsmith.tenant',tenant_id)
             org_name=c.execute(text("SELECT name FROM identity.organisations WHERE id=:tenant_id"),
                                {'tenant_id':tenant_id}).scalar_one_or_none()
             if org_name is None: fail(403,'Workspace is unavailable')
@@ -178,7 +184,7 @@ def login(req:Request,intent:str='signin',organisation:str=''):
     state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     with tx() as c:
-        c.execute(text("SELECT set_config('bidsmith.flow_id',:flow_id,true)"),{'flow_id':digest(state)})
+        set_db_context(c,'bidsmith.flow_id',digest(state))
         c.execute(insert(flows).values(id=digest(state),payload=json.dumps({
             'nonce':nonce,'verifier':verifier,'organisation':organisation.strip()
         }),expires=int(time.time())+600))
@@ -198,7 +204,7 @@ def callback(req:Request,code:str='',state:str=''):
     if not secrets.compare_digest(state,req.cookies.get(flow_cookie,'')):
         fail(400,'Login state cookie mismatch; restart sign-in')
     with tx() as c:
-        c.execute(text("SELECT set_config('bidsmith.flow_id',:flow_id,true)"),{'flow_id':digest(state)})
+        set_db_context(c,'bidsmith.flow_id',digest(state))
         raw=c.execute(delete(flows).where(flows.c.id==digest(state),flows.c.expires>int(time.time())).returning(flows.c.payload)).scalar_one_or_none()
     if not raw:fail(400,'Expired login flow; restart sign-in')
     f=json.loads(raw)
@@ -221,7 +227,7 @@ def callback(req:Request,code:str='',state:str=''):
 def logout(req:Request):
     with tx() as c:
         session_id=digest(req.cookies.get(COOKIE,''))
-        c.execute(text("SELECT set_config('bidsmith.session_id',:session_id,true)"),{'session_id':session_id})
+        set_db_context(c,'bidsmith.session_id',session_id)
         c.execute(delete(sessions).where(sessions.c.id==session_id))
     res=Response(status_code=204);res.delete_cookie(COOKIE,path='/');return res
 class Model(BaseModel):model_config=ConfigDict(extra='forbid')
