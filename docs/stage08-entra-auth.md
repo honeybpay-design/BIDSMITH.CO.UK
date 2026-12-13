@@ -1,21 +1,48 @@
-# Stage08 — Single-tenant Microsoft Entra authentication
+# Stage 08 — Microsoft Entra External ID customer authentication
 
-## Scope
-- Require the explicitly verified Bidsmith Entra tenant UUID: `fa1b3148-0425-4050-9d91-089aa25522ac`.
-- Require the exact tenant-specific v2.0 OIDC discovery URL. Reject `common`, `organizations`, personal Microsoft accounts, mismatched discovery issuers, non-Microsoft endpoints, wrong `tid`, wrong `iss`, wrong `aud`, wrong token version and nonce mismatch.
-- Keep Authorization Code + PKCE, state, nonce, HttpOnly/Secure/SameSite=Lax session cookie and same-origin mutation checks.
-- On successful callback, insert only the verified issuer/subject identity mapping. A narrow RLS INSERT policy requires the server-set actor digest to equal SHA-256(issuer|subject).
-- Do not automatically grant a tenant membership or role. Membership assignment is a separate, explicit owner-controlled provisioning step.
-- No client secret, access token, ID token, PII, customer data or logs are stored in Git.
+## Correct tenant architecture
 
-## Required Azure configuration (not applied by this PR)
-- `ENTRA_TENANT_ID=fa1b3148-0425-4050-9d91-089aa25522ac`
-- `OIDC_DISCOVERY_URL=https://login.microsoftonline.com/fa1b3148-0425-4050-9d91-089aa25522ac/v2.0/.well-known/openid-configuration`
-- `OIDC_CLIENT_ID`: Application (client) ID from the dedicated BidSmith app registration.
-- `OIDC_CLIENT_SECRET`: resolve from Azure Key Vault / Container Apps secret reference; never put the value in Git or shell history.
-- `PUBLIC_ORIGIN`: the exact current HTTPS preview origin; add the future `.co.uk` callback only after the domain is bound and approved.
+- Azure subscription and production resources remain in the workforce/resource tenant:
+  \`fa1b3148-0425-4050-9d91-089aa25522ac\`.
+- Customer authentication uses the separate Microsoft Entra External ID tenant:
+  \`c1ff0d20-e48e-4ab1-8b80-40894d3d4be9\`.
+- Customer tenant domain: \`bidsmithcustomers.onmicrosoft.com\`.
+- Existing customer user flow observed in Entra: \`BidSmith-SignUp_SignIn\`.
+- The Azure Container App's user-assigned managed identity remains in the resource tenant. It is not moved or replaced by the customer identity tenant.
 
-## Not included
-- No app registration creation, client secret creation, Key Vault writes, Container App environment changes, production route, Stripe billing, customer upload, or domain/DNS change.
-- Real Entra sign-in must be verified with the actual app registration and redirect URI before enabling Azure mode.
-- First tenant owner membership must be provisioned explicitly by a controlled admin procedure; login alone never grants access.
+Microsoft External ID uses the tenant's \`ciamlogin.com\` authority and a tenant-GUID issuer. The discovery URL is app-specific and should be copied from the app registration / Run user flow view, not guessed. The discovery URL normally contains an \`appid\` query parameter. The application validates the discovery issuer, OAuth endpoints, signing-key host, token tenant, audience, version and nonce.
+
+## Application behaviour
+
+- Server-side confidential web application; Authorization Code + PKCE.
+- Adds the configured External ID user-flow policy (\`p\`) to the authorization request.
+- Validates the signed ID token against the issuer published by the External ID tenant.
+- Uses the immutable issuer/subject pair as the identity key; email is display/contact data only.
+- Stores only a hashed session token in the database; session cookie is HttpOnly, Secure and SameSite=Lax.
+- Does not automatically create an organisation membership or grant a role. A controlled first-owner provisioning step remains mandatory.
+- No customer uploads, live AI or billing are enabled by this authentication change.
+
+## Required Container App settings
+
+Set these only after confirming the app registration in the customer tenant and the exact redirect URI:
+
+- \`ENTRA_TENANT_ID=c1ff0d20-e48e-4ab1-8b80-40894d3d4be9\`
+- \`ENTRA_TENANT_DOMAIN=bidsmithcustomers.onmicrosoft.com\`
+- \`ENTRA_USER_FLOW\`: exact user-flow policy/name from the customer tenant's registered app configuration.
+- \`OIDC_DISCOVERY_URL\`: exact OpenID configuration URL shown for the registered app/user flow; must contain \`appid=<OIDC_CLIENT_ID>\`.
+- \`OIDC_CLIENT_ID\`: Application (client) ID from the app registration in the customer tenant.
+- \`OIDC_CLIENT_SECRET\`: Key Vault-backed Container App secret reference; never store its value in Git or shell history.
+- \`PUBLIC_ORIGIN\`: current HTTPS Container App origin.
+- Redirect URI: \`<PUBLIC_ORIGIN>/v1/auth/callback\`.
+
+The app registration and client secret were not independently verified by this code change. Do not switch the live app from \`catalog\` to \`azure\` until the exact application ID, user-flow policy, redirect URI, Key Vault reference, database migrations and first-owner membership have been verified.
+
+## Database and release gates
+
+Migration 004 is applied by a migration owner only after migrations 001–003. It allows the API identity to insert only the issuer/subject pair whose digest matches the server-set actor context. No tenant membership is granted. Migration 001–003 must already be applied and their service-identity grants verified.
+
+The existing API image is still \`catalog\` mode and intentionally returns 503 for authentication and readiness. Stage08 code is not live until a reviewed image is built and deployed. Live sign-up/sign-in, logout, session expiry, cross-user isolation, account recovery, tenant membership provisioning and hosted security tests are mandatory before Stage08 can be marked complete.
+
+## Not performed by this PR
+
+No app registration creation, client-secret creation, Key Vault write, Container App configuration change, production deployment, Stripe setup, DNS change or customer-data activation.
