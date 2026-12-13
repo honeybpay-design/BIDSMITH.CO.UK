@@ -94,7 +94,9 @@ def main():
                 raise RuntimeError("Stage08 RLS is not enabled and forced on public." + name)
 
         expected_policies = {
-            "bs_entra_user_insert",
+            "bs_entra_user_insert", "bs_entra_user_select",
+            "bs_entra_org_select", "bs_entra_org_insert",
+            "bs_entra_membership_select", "bs_entra_membership_insert",
             "bs_records_select_self", "bs_records_insert_self",
             "bs_records_update_self", "bs_records_delete_self",
             "bs_sessions_select_presented", "bs_sessions_insert_self",
@@ -115,10 +117,22 @@ def main():
 
         identity_grants = conn.execute(
             "SELECT has_table_privilege('id-bidsmith-api','identity.users','SELECT'),"
-            "has_table_privilege('id-bidsmith-api','identity.users','INSERT')"
+            "has_table_privilege('id-bidsmith-api','identity.users','INSERT'),"
+            "has_table_privilege('id-bidsmith-api','identity.organisations','SELECT'),"
+            "has_table_privilege('id-bidsmith-api','identity.organisations','INSERT'),"
+            "has_table_privilege('id-bidsmith-api','identity.memberships','SELECT'),"
+            "has_table_privilege('id-bidsmith-api','identity.memberships','INSERT')"
         ).fetchone()
-        if identity_grants != (True, True):
-            raise RuntimeError("Stage08 verified identity table grants are incomplete")
+        if identity_grants != (True, True, True, True, True, True):
+            raise RuntimeError("Stage08 verified identity, organisation and membership grants are incomplete")
+
+        session_columns = conn.execute(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name='bs_sessions' "
+            "AND column_name IN ('user_id','tenant_id')"
+        ).fetchone()[0]
+        if session_columns != 2:
+            raise RuntimeError("Stage08 session membership columns are incomplete")
 
         grants = conn.execute(
             "SELECT has_table_privilege('id-bidsmith-api','public.bs_records','SELECT'),"
