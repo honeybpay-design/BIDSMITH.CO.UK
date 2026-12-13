@@ -1,28 +1,42 @@
-# BidSmith release verification · 12 December 2026
+# BidSmith release verification · 13 December 2026
 
-Baseline Git commit 1c28967. This change adds the FTS worker and the public-release search journey. Release decision: hold the closed preview. Azure Cloud Shell verification used read-only queries. DNS and live payments remain outside this release.
+This report distinguishes committed code, synthetic integration tests, live Azure observations and production acceptance. A stage is not complete merely because a commit or resource exists. Current release decision: **NOT READY FOR CUSTOMER PRODUCTION / DO NOT OPEN PUBLIC SIGN-UP OR BILLING**.
 
-| Stage | Implemented and evidence | Remaining acceptance |
+## Live Azure observations from the current Cloud Shell session
+
+- Subscription: \`73902854-4738-4fc7-9e64-cdd6f8cfb6e3\` (Bidsmith), workforce/resource tenant \`fa1b3148-0425-4050-9d91-089aa25522ac\`.
+- Resource group: \`rg-bidsmith-uk-prod\`; region: UK South.
+- Container App: \`bidsmith-foundation\`; current image observed: \`acrbidsmith93e18288.azurecr.io/bidsmith-foundation:catalog-467787f-20261213003354\`.
+- Runtime mode: \`BIDSMITH_MODE=catalog\`; database host \`bidsmith-pg-93e18288.postgres.database.azure.com\`; database \`bidsmith\`; API identity \`id-bidsmith-api\`.
+- Catalog database endpoint returned HTTP 200 with live Find a Tender records. This proves the catalog read path used by that endpoint works; it does not prove all CDM tables, RLS, documents, AI or customer CRUD are ready.
+- \`/health/ready\` returned HTTP 503 by design in \`catalog\` mode. \`/v1/auth/login\` also returned HTTP 503 by design because sign-in is disabled outside \`azure\` mode.
+- \`/openapi.json\` returned the frontend HTML because FastAPI OpenAPI routes are disabled in this build; this is not an OpenAPI JSON endpoint.
+- Container App environment output contained no OIDC tenant/client configuration. Key Vault metadata listing returned Forbidden to the interactive CLI principal; the API managed identity has a separately observed Key Vault Secrets User assignment. The interactive user's 403 is not evidence that the managed identity can or cannot read a secret.
+- No Container App setting, secret, resource, DNS record or production data was changed during this review.
+
+## Stage status
+
+| Stage | Honest status | Evidence and remaining acceptance |
 |---|---|---|
-| 01 Infrastructure | Existing deployment scripts target UK South. Handover names subscription Bidsmith, rg-bidsmith-uk-prod, acrbidsmithh93e18288 and bidsmith-foundation. | Live inventory confirmed PostgreSQL bidsmith-pg-93e18288 (16, Ready, public network access Disabled), Document Intelligence di-bidsmith-93e18288 and private endpoints. Monitoring configuration and cost review remain open. |
-| 02 Foundation | React/Vite, FastAPI, managed-identity PostgreSQL configuration. Local build and foundation API tests pass. | Confirmed bidsmith-foundation Running with latest ready revision bidsmith-foundation--y3hvhpr. Preview request and release-to-commit mapping remain unverified. |
-| 03 Models | Existing smoke script calls bidsmith-worker, bidsmith-master and bidsmith-embedding. Azure reports Succeeded for all three deployments and for the latest bidsmith-ai-smoke job execution. | Verify model versions, quota and production workflow usage. |
-| 04 CDM and dataset | Migration 001 applied to disposable PostgreSQL 16.2. FTS returned 59 rows across three pages for 6 January 2025 UTC; 57 distinct stored revisions. Partial-run replay, successful checkpoint reuse, dump, restore and title search verified. | Full historical backfill, recurring schedule, Azure RLS and restore drill. |
-| 05 Documents | Existing CDM includes files, extractions and citations. | Upload, scanning, OCR, page citations, embedding and retrieval acceptance. |
-| 06 AI and compliance | Smoke script and schema exist. | Product orchestration, human approval, authoritative tracker updates and audit verification. |
-| 07 Product | Azure-mode opportunities endpoint reads CDM. React search, pagination, source links and release details added. Local sandbox retains its sample. | Browser acceptance, remaining workspace workflows and authenticated Azure integration. |
-| 08 Identity and billing | Existing OIDC and per-owner CRUD; local persona tests pass. Pricing page says prices are undecided. | Entra registration and recovery, organisation roles, approved Stripe test price IDs, checkout, webhook and entitlement acceptance. |
-| 09 Verification | FastAPI tests cover CSRF, validation, account isolation and logout. PostgreSQL restore and retrieval exercised locally. | Hosted security, retention, capacity, recovery and end-to-end testing. |
-| 10 Release | Vite production build passes. | Azure deployment and rollback proof, preview URL, domain and TLS verification, owner sign-off. |
+| 01 — Azure Infrastructure | PARTIAL | Azure resource group, Container Apps, PostgreSQL, Key Vault, identities and private-network resources exist. Monitoring, alerting, backup/restore drill, cost baseline and final inventory remain to be verified. |
+| 02 — Frontend + Backend Foundation | PARTIAL | React/Vite and FastAPI are deployed. Current running image is the catalog build, not the complete customer-production application. Hosted CRUD, auth and deployment-to-commit mapping remain unverified. |
+| 03 — Astra + Terra + Embedding | PARTIAL | Prior Azure verification reported model deployments and smoke job succeeded. Model versions, quotas, live product orchestration, embedding index and production data governance remain unverified. |
+| 04 — Database + CDM + Dataset | PARTIAL / CATALOG PATH WORKS | Current catalog API returned HTTP 200 with live public tender data. Prior tests covered a bounded dataset and disposable restore. Full historical coverage, scheduled checkpoint coverage, production RLS, migration inventory and restore drill remain open. |
+| 05 — CDR + OCR + RAG | SYNTHETIC IMPLEMENTATION ONLY | Repository contains a closed synthetic document workflow and CDR/OCR path. Customer upload, quarantine, malware/CDR acceptance on hostile files, tenant-specific storage/search, production RAG and retrieval acceptance are not enabled. |
+| 06 — AI Orchestration + Compliance | SYNTHETIC IMPLEMENTATION ONLY | Astra/Terra orchestration and deterministic evidence gates are synthetic fixtures. Authoritative legislation ingestion, reviewed policy versions, tenant-scoped RAG, durable production runs and independently verified human approval are not complete. |
+| 07 — Production Frontend + Backend | PARTIAL / SYNTHETIC REVIEW UI | Evidence Review UI and versioned synthetic review workflow exist in source. Full customer bid workflows, real organisation membership/roles, document dispatch, export, browser E2E and authenticated Azure acceptance remain open. |
+| 08 — Authentication + Stripe | NOT COMPLETE | Previous Stage08 PR #1 was closed without merge. Its workforce-tenant OIDC assumption was wrong for the observed customer External ID tenant. Corrected CIAM implementation is being prepared separately; app registration, exact discovery URL, secret reference, live sign-in and Stripe are not verified. |
+| 09 — Security + Production Testing | NOT COMPLETE | Hosted threat tests, RLS tests under actual service identities, tenant isolation, session lifecycle, retention, capacity, restore and rollback evidence remain mandatory. |
+| 10 — Go Live | BLOCKED | No customer production launch, public sign-up, live billing or DNS cutover is authorised by this report. |
 
-## Run the worker
+## Immediate release sequence
 
-Use the existing private-network worker identity with WORK_CLIENT, PGHOST and PGDATABASE. Run from the container working directory with the release image:
+1. Complete and test the External ID integration in Stage08 without changing the running catalog app.
+2. Verify the customer-tenant app registration, exact user-flow policy, discovery URL, redirect URI and Key Vault secret reference.
+3. Review and apply the database identity migration using the dedicated migration owner; verify runtime grants and first-owner membership.
+4. Run hosted login/logout/session, account isolation and RLS tests in a separate non-customer pilot.
+5. Complete real document, AI, compliance, billing and operational acceptance before any public launch.
 
-    python -m pipelines.sync --from 2021-01-01T00:00:00Z
+## Guardrails
 
-Keep the same historical start for subsequent runs. The worker follows official pagination links within fixed update windows, uses a session advisory lock, commits pages independently, stores source URLs and hashes, and resumes completed windows. A failure leaves its window eligible for replay. Use --until with a timezone-aware cutoff for bounded validation. Review procurement.ingestion_runs and reconcile rows and distinct revisions. Retrieval of a publication does not establish that its tender is still open.
-
-## Release evidence still required
-
-Capture Azure resource inventory and private preview revision, model usage and failure metrics, RLS behaviour under actual service identities, a database backup restore into an isolated target, private end-to-end results and rollback evidence. Confirm prices before configuring Checkout. Owner approval is required for material new spend, public launch and live charging.
+Do not change the current catalog runtime to \`azure\` until all required database tables, grants, identity configuration and membership provisioning are verified. Do not expose secrets, weaken private networking, grant the runtime identity database-admin rights, change DNS, enable live Stripe charges or use real customer documents during synthetic tests.
