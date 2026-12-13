@@ -19,7 +19,9 @@ Microsoft External ID uses the tenant's `ciamlogin.com` authority and a tenant-G
 - Validates the signed ID token against the issuer published by the External ID tenant.
 - Uses the immutable issuer/subject pair as the identity key; email is display/contact data only.
 - Stores only a hashed session token in the database; session cookie is HttpOnly, Secure and SameSite=Lax.
-- Does not automatically create an organisation membership or grant a role. A controlled first-owner provisioning step remains mandatory.
+- On the first verified sign-up, creates one organisation and an `owner` membership for the verified External ID subject in the same database transaction. Returning users reuse their first active membership; organisation selection for users with multiple memberships is not yet implemented.
+- Stores the selected `user_id` and `tenant_id` with the hashed server session and exposes the membership role through `/v1/me`.
+- Existing legacy `bs_records` resources remain user-owned; team-directory role labels are not yet delegated authorisation. Do not treat the displayed role as proof that every feature endpoint enforces that role.
 - No customer uploads, live AI or billing are enabled by this authentication change.
 
 ## Required Container App settings
@@ -29,6 +31,7 @@ Set these only after confirming the app registration in the customer tenant and 
 - `ENTRA_TENANT_ID=c1ff0d20-e48e-4ab1-8b80-40894d3d4be9`
 - `ENTRA_TENANT_DOMAIN=bidsmithcustomers.onmicrosoft.com`
 - `ENTRA_USER_FLOW`: exact `p` policy value from the registered app's **Run user flow endpoint**. Do not infer it from the portal display label.
+- The branded frontend exposes separate **Create account** and **Sign in** actions. Create account sends `prompt=create`; sign-in does not force a prompt. Microsoft-hosted External ID collects the password and verifies the email.
 - `OIDC_DISCOVERY_URL`: exact OpenID configuration URL shown for the registered app/user flow; must contain `appid=<OIDC_CLIENT_ID>`.
 - `OIDC_CLIENT_ID`: Application (client) ID from the app registration in the customer tenant.
 - `OIDC_CLIENT_SECRET`: Key Vault-backed Container App secret reference; never store its value in Git or shell history.
@@ -39,9 +42,9 @@ Before applying the database migration, verify the customer-tenant app registrat
 
 ## Database and release gates
 
-Migration 004 is applied by a migration owner only after migrations 001–003. It allows the API identity to insert only the issuer/subject pair whose digest matches the server-set actor context. No tenant membership is granted. Migration 001–003 must already be applied and their service-identity grants verified.
+Migration 004 is applied by a migration owner only after migrations 001–003. It limits identity lookup to the verified issuer/subject digest, permits the API to create a workspace and an `owner` membership only for the current verified user/session context, and binds the session to that user and tenant. It replaces the earlier broad membership-discovery policy from Stage07. Migration 001–003 must already be applied and their service-identity grants verified.
 
-The existing API image is still `catalog` mode and intentionally returns 503 for authentication and readiness. Stage08 code is not live until a reviewed image is built and deployed. Live sign-up/sign-in, logout, session expiry, cross-user isolation, account recovery, tenant membership provisioning and hosted security tests are mandatory before Stage08 can be marked complete.
+The existing API image is still `catalog` mode and intentionally returns 503 for authentication and readiness. Stage08 code is not live until a reviewed image is built and deployed. Live sign-up/sign-in, logout, session expiry, first-owner creation, cross-user isolation, account recovery, multi-membership selection and hosted security tests are mandatory before Stage08 can be marked complete.
 
 ## Not performed by this PR
 
