@@ -121,9 +121,44 @@ function AuthPanel({ onDone }) {
   if (api.usingApi) {
     return (
       <div className="rounded-xl border border-line bg-white p-6 text-ink shadow-[0_18px_40px_-24px_rgba(10,10,10,0.45)] sm:p-8">
-        <h2 className="text-2xl font-bold">Sign in to your workspace</h2>
-        <p className="mt-3 leading-relaxed text-muted">Pilot workspace. Use your authorised account. The local sandbox uses synthetic identities only; do not enter confidential data.</p>
-        <button type="button" onClick={api.auth.startSignIn} className={`${primaryBtn} mt-6`}>Continue to sign in</button>
+        <h2 className="text-2xl font-bold">{mode === "signup" ? "Create your BidSmith account" : "Sign in to your workspace"}</h2>
+        <p className="mt-3 leading-relaxed text-muted">Use your BidSmith customer account. Microsoft securely handles your password and email verification; BidSmith never receives your password.</p>
+        <div role="tablist" aria-label="Workspace access" className="mt-6 flex border-b border-line">
+          {["signin", "signup"].map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              onClick={() => setMode(m)}
+              className={`min-h-12 flex-1 border-b-4 px-3 text-base font-semibold transition-colors ${mode === m ? "border-sky text-ink" : "border-transparent text-muted hover:text-ink"}`}
+            >
+              {m === "signin" ? "Sign in" : "Create account"}
+            </button>
+          ))}
+        </div>
+        {mode === "signup" && (
+          <div className="mt-5">
+            <Field id="ws-org" label="Organisation name (optional)">
+              <input
+                id="ws-org"
+                autoComplete="organization"
+                maxLength={150}
+                value={v.organisation}
+                onChange={set("organisation")}
+                className={fieldCls}
+              />
+            </Field>
+            <p className="mt-2 text-sm text-muted">You will enter your name, email address and password on Microsoft's secure sign-up page.</p>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => mode === "signup" ? api.auth.startSignUp(v.organisation) : api.auth.startSignIn()}
+          className={`${primaryBtn} mt-6`}
+        >
+          {mode === "signup" ? "Continue to create account" : "Continue to sign in"}
+        </button>
       </div>
     );
   }
@@ -735,6 +770,7 @@ function Dashboard({ user, onSignOut, onUser }) {
           <div className="border-t border-onink/20 pt-4">
             <p className="truncate font-semibold">{user.name || user.email}</p>
             <p className="truncate text-sm text-onink-muted">{user.organisation || user.email}</p>
+            {user.role && <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-ember-soft">Workspace role: {user.role}</p>}
             <button type="button" onClick={onSignOut} className="btn-fx mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-onink/40 text-sm font-semibold text-onink hover:bg-white hover:text-ink">
               <LogOut width={16} height={16} /> Sign out
             </button>
