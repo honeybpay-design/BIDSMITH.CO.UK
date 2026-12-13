@@ -1,7 +1,7 @@
 """BidSmith foundation: explicit sandbox or closed Azure pilot; no AI claims."""
-import os, json, time, secrets, hashlib, base64, re
+import os, json, time, secrets, hashlib, base64, re, uuid
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Literal
@@ -10,7 +10,8 @@ from fastapi import FastAPI, Request, HTTPException, Response, Query
 from fastapi.responses import RedirectResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, select, insert, update, delete, event
+from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, Uuid, select, insert, update, delete, event, text
+from backend.entra_auth import (validate_config, validate_discovery_document, validate_claims, build_authorization_url)
 
 ROOT=Path(__file__).parent
 MODE=os.getenv('BIDSMITH_MODE','closed')
@@ -18,6 +19,9 @@ ORIGIN=os.getenv('PUBLIC_ORIGIN','http://127.0.0.1:8000').rstrip('/')
 OIDC=os.getenv('OIDC_DISCOVERY_URL','')
 CLIENT=os.getenv('OIDC_CLIENT_ID','')
 SECRET=os.getenv('OIDC_CLIENT_SECRET','')
+TENANT_ID=os.getenv('ENTRA_TENANT_ID','').strip().lower()
+TENANT_DOMAIN=os.getenv('ENTRA_TENANT_DOMAIN','').strip().lower()
+USER_FLOW=os.getenv('ENTRA_USER_FLOW','').strip()
 COOKIE='bs_session'
 # No cloud SQLite fallback. Closed mode exposes only public sample data and health.
 engine=None
@@ -28,7 +32,9 @@ elif MODE in ('azure','catalog'):
     from sqlalchemy.engine import URL
     from azure.identity import ManagedIdentityCredential
     host=os.environ['PGHOST']; user=os.environ['PGUSER']; identity=os.environ['AZURE_CLIENT_ID']
-    if MODE=='azure' and not (ORIGIN.startswith('https://') and OIDC.startswith('https://') and CLIENT and SECRET): raise RuntimeError('Azure requires HTTPS and complete Entra configuration')
+    if MODE=='azure':
+        if not (ORIGIN.startswith('https://') and CLIENT and SECRET and TENANT_ID and TENANT_DOMAIN and USER_FLOW): raise RuntimeError('Azure requires HTTPS, External ID tenant, user flow and confidential-client credentials')
+        validate_config(TENANT_ID,TENANT_DOMAIN,CLIENT,OIDC)
     if MODE=='catalog' and user!='id-bidsmith-api': raise RuntimeError('Catalog requires the read-only API identity')
     engine=create_engine(URL.create('postgresql+psycopg',username=user,host=host,database=os.getenv('PGDATABASE','bidsmith'),query={'sslmode':'verify-full','sslrootcert':'/etc/ssl/certs/ca-certificates.crt'}),pool_pre_ping=True,pool_recycle=1800)
     credential=ManagedIdentityCredential(client_id=identity)
@@ -37,7 +43,7 @@ elif MODE in ('azure','catalog'):
 elif MODE!='closed': raise RuntimeError('Unknown mode')
 meta=MetaData()
 records=Table('bs_records',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False,index=True),Column('kind',String(32),nullable=False),Column('payload',Text,nullable=False))
-sessions=Table('bs_sessions',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False),Column('expires',BigInteger,nullable=False))
+sessions=Table('bs_sessions',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False),Column('expires',BigInteger,nullable=False),Column('user_id',Uuid(as_uuid=True)),Column('tenant_id',Uuid(as_uuid=True)))
 flows=Table('bs_flows',meta,Column('id',String(64),primary_key=True),Column('payload',Text,nullable=False),Column('expires',BigInteger,nullable=False))
 audit=Table('bs_audit',meta,Column('id',String(64),primary_key=True),Column('owner',String(64),nullable=False),Column('action',String(64),nullable=False),Column('target',String(64),nullable=False),Column('created',String(40),nullable=False))
 if MODE=='local': meta.create_all(engine)
@@ -46,6 +52,12 @@ def now(): return datetime.now(timezone.utc).isoformat()
 def uid(): return secrets.token_hex(16)
 def digest(x): return hashlib.sha256(x.encode()).hexdigest()
 def fail(code,msg): raise HTTPException(code,msg)
+def set_db_context(c,name,value):
+    # PostgreSQL transaction-local settings drive production RLS. SQLite is used
+    # only by the isolated local test harness and has no set_config() function.
+    if c.dialect.name == 'postgresql':
+        c.execute(text("SELECT set_config(:setting_name,:setting_value,true)"),
+                  {'setting_name':name,'setting_value':str(value)})
 @contextmanager
 def tx():
     if engine is None or MODE=='catalog': fail(503,'Pilot not enabled')
@@ -61,15 +73,66 @@ def get(c,owner,kind,id):
 def save(c,owner,kind,id,data): c.execute(update(records).where(records.c.owner==owner,records.c.kind==kind,records.c.id==id).values(payload=json.dumps(data)))
 def list_for(c,owner,kind): return [json.loads(x) for x in c.execute(select(records.c.payload).where(records.c.owner==owner,records.c.kind==kind)).scalars()]
 def actor(req,c):
-    key=req.cookies.get(COOKIE,''); owner=c.execute(select(sessions.c.owner).where(sessions.c.id==digest(key),sessions.c.expires>int(time.time()))).scalar_one_or_none()
-    if not owner: fail(401,'Sign in required')
+    key=req.cookies.get(COOKIE,''); session_id=digest(key)
+    set_db_context(c,'bidsmith.session_id',session_id)
+    row=c.execute(select(sessions.c.owner,sessions.c.user_id,sessions.c.tenant_id).where(
+        sessions.c.id==session_id,sessions.c.expires>int(time.time())
+    )).one_or_none()
+    if not row: fail(401,'Sign in required')
+    owner,user_id,tenant_id=row
+    set_db_context(c,'bidsmith.actor',owner)
+    set_db_context(c,'bidsmith.user_id',user_id or '')
+    set_db_context(c,'bidsmith.tenant',tenant_id or '')
+    if MODE=='azure' and (not user_id or not tenant_id):
+        fail(403,'Active workspace membership required')
     return owner
 
 def cookie(res,key): res.set_cookie(COOKIE,key,httponly=True,secure=MODE!='local',samesite='lax',max_age=3600,path='/')
-def sign_in(c,owner,profile,res):
+def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
+    user_id=None
+    tenant_id=None
+    if issuer is not None or subject is not None:
+        if not issuer or not subject: fail(401,'Incomplete verified identity')
+        expected_owner=digest(issuer+'|'+subject)
+        if not secrets.compare_digest(owner,expected_owner): fail(401,'Identity mapping mismatch')
+        set_db_context(c,'bidsmith.actor',owner)
+        c.execute(text("INSERT INTO identity.users(issuer,subject) VALUES (:issuer,:subject) ON CONFLICT (issuer,subject) DO NOTHING"),{'issuer':issuer,'subject':subject})
+        identity_id=c.execute(text('SELECT id FROM identity.users WHERE issuer=:issuer AND subject=:subject'),{'issuer':issuer,'subject':subject}).scalar_one_or_none()
+        if identity_id is None: fail(500,'Identity mapping unavailable')
+        user_id=identity_id
+        set_db_context(c,'bidsmith.user_id',user_id)
+        membership=c.execute(text(
+            "SELECT tenant_id,role FROM identity.memberships "
+            "WHERE user_id=:user_id AND active ORDER BY tenant_id LIMIT 1"
+        ),{'user_id':user_id}).one_or_none()
+        if membership is None:
+            tenant_id=uuid.uuid4()
+            org_name=(organisation or '').strip()[:150]
+            if not org_name:
+                org_name=(str(profile.get('name') or 'My')[:100] + "'s workspace")[:150]
+            set_db_context(c,'bidsmith.tenant',tenant_id)
+            c.execute(text("INSERT INTO identity.organisations(id,name) VALUES (:tenant_id,:name)"),
+                      {'tenant_id':tenant_id,'name':org_name})
+            c.execute(text(
+                "INSERT INTO identity.memberships(tenant_id,user_id,role,active) "
+                "VALUES (:tenant_id,:user_id,'owner',true)"
+            ),{'tenant_id':tenant_id,'user_id':user_id})
+            role='owner'
+        else:
+            tenant_id=membership[0]
+            role=str(membership[1])
+            set_db_context(c,'bidsmith.tenant',tenant_id)
+            org_name=c.execute(text("SELECT name FROM identity.organisations WHERE id=:tenant_id"),
+                               {'tenant_id':tenant_id}).scalar_one_or_none()
+            if org_name is None: fail(403,'Workspace is unavailable')
+        profile={**profile,'organisation':org_name}
     found=c.execute(select(records.c.id).where(records.c.id==owner,records.c.kind=='profile')).scalar_one_or_none()
     if not found: put(c,owner,'profile',profile,owner)
-    key=secrets.token_urlsafe(32);c.execute(insert(sessions).values(id=digest(key),owner=owner,expires=int(time.time())+3600));cookie(res,key); audit_event(c,owner,'login',owner)
+    key=secrets.token_urlsafe(32)
+    c.execute(insert(sessions).values(id=digest(key),owner=owner,expires=int(time.time())+3600,
+                                      user_id=user_id,tenant_id=tenant_id))
+    cookie(res,key)
+    audit_event(c,owner,'login',owner)
 
 @app.middleware('http')
 async def protections(req:Request,call_next):
@@ -106,7 +169,9 @@ def opportunities(q: str = Query('', max_length=200), limit: int = Query(25, ge=
     with tx() as conn:
         return search(conn, q, limit, offset)
 @app.get('/v1/auth/login')
-def login(req:Request,return_to:str=''):
+def login(req:Request,intent:str='signin',organisation:str=''):
+    if intent not in ('signin','signup'): fail(400,'Invalid authentication intent')
+    if len(organisation)>150: fail(422,'Organisation name is too long')
     if MODE=='local':
         # Synthetic persona only. Two fixed identities for isolation tests.
         who='b' if req.query_params.get('persona')=='b' else 'a'; owner=digest('synthetic-'+who)
@@ -114,39 +179,77 @@ def login(req:Request,return_to:str=''):
         with tx() as c:sign_in(c,owner,{'name':'Sandbox '+who.upper(),'email':who+'@example.invalid','organisation':'Synthetic organisation '+who.upper()},res)
         return res
     if MODE!='azure': fail(503,'Entra sign-in is not configured')
-    config=httpx.get(OIDC,timeout=10).raise_for_status().json(); state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
+    config=httpx.get(OIDC,timeout=10).raise_for_status().json()
+    validate_discovery_document(config,TENANT_ID,TENANT_DOMAIN)
+    state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-    with tx() as c:c.execute(insert(flows).values(id=digest(state),payload=json.dumps({'nonce':nonce,'verifier':verifier}),expires=int(time.time())+600))
-    url=config['authorization_endpoint']+'?'+urlencode({'client_id':CLIENT,'response_type':'code','redirect_uri':ORIGIN+'/v1/auth/callback','scope':'openid profile email','state':state,'nonce':nonce,'code_challenge':challenge,'code_challenge_method':'S256'})
-    res=RedirectResponse(url,303);res.set_cookie('bs_flow',state,httponly=True,secure=True,samesite='lax',max_age=600);return res
+    with tx() as c:
+        set_db_context(c,'bidsmith.flow_id',digest(state))
+        c.execute(insert(flows).values(id=digest(state),payload=json.dumps({
+            'nonce':nonce,'verifier':verifier,'organisation':organisation.strip()
+        }),expires=int(time.time())+600))
+    url=build_authorization_url(
+        config['authorization_endpoint'],CLIENT,ORIGIN+'/v1/auth/callback',
+        USER_FLOW,state,nonce,challenge,prompt='create' if intent=='signup' else None
+    )
+    flow_cookie='bs_flow_'+digest(state)[:16]
+    res=RedirectResponse(url,303)
+    res.set_cookie(flow_cookie,state,httponly=True,secure=True,samesite='lax',max_age=600,path='/')
+    return res
 @app.get('/v1/auth/callback')
 def callback(req:Request,code:str='',state:str=''):
-    if MODE!='azure' or not code or not state or not secrets.compare_digest(state,req.cookies.get('bs_flow','')):fail(400,'Invalid login flow')
+    if MODE!='azure': fail(503,'Entra sign-in is not configured')
+    if not code or not state: fail(400,'Authentication response is missing code or state')
+    flow_cookie='bs_flow_'+digest(state)[:16]
+    if not secrets.compare_digest(state,req.cookies.get(flow_cookie,'')):
+        fail(400,'Login state cookie mismatch; restart sign-in')
     with tx() as c:
+        set_db_context(c,'bidsmith.flow_id',digest(state))
         raw=c.execute(delete(flows).where(flows.c.id==digest(state),flows.c.expires>int(time.time())).returning(flows.c.payload)).scalar_one_or_none()
-    if not raw:fail(400,'Expired login flow')
+    if not raw:fail(400,'Expired login flow; restart sign-in')
     f=json.loads(raw)
     try:
         cfg=httpx.get(OIDC,timeout=10).raise_for_status().json()
+        validate_discovery_document(cfg,TENANT_ID,TENANT_DOMAIN)
         tokens=httpx.post(cfg['token_endpoint'],data={'grant_type':'authorization_code','client_id':CLIENT,'client_secret':SECRET,'code':code,'redirect_uri':ORIGIN+'/v1/auth/callback','code_verifier':f['verifier']},timeout=15).raise_for_status().json()
         t=tokens['id_token']; key=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10).get_signing_key_from_jwt(t).key
         claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=cfg['issuer'],options={'require':['exp','iat','sub','iss','aud','nonce']})
-        if claims['nonce']!=f['nonce']: raise ValueError('nonce')
+        validate_claims(claims,TENANT_ID,CLIENT,f['nonce'],issuer=cfg['issuer'])
     except Exception:fail(401,'Identity verification failed')
     owner=digest(claims['iss']+'|'+claims['sub']);res=RedirectResponse('/workspace',303)
     email=claims.get('email') or (claims.get('emails') or [''])[0];name=claims.get('name') or email or 'Member'
-    with tx() as c:sign_in(c,owner,{'name':str(name)[:100],'email':str(email)[:254],'organisation':''},res)
-    res.delete_cookie('bs_flow');return res
+    with tx() as c:
+        sign_in(c,owner,{'name':str(name)[:100],'email':str(email)[:254],'organisation':''},
+                res,issuer=claims['iss'],subject=claims['sub'],organisation=f.get('organisation',''))
+    res.delete_cookie(flow_cookie,path='/')
+    return res
 @app.post('/v1/auth/logout',status_code=204)
 def logout(req:Request):
-    with tx() as c:c.execute(delete(sessions).where(sessions.c.id==digest(req.cookies.get(COOKIE,''))))
+    with tx() as c:
+        session_id=digest(req.cookies.get(COOKIE,''))
+        set_db_context(c,'bidsmith.session_id',session_id)
+        c.execute(delete(sessions).where(sessions.c.id==session_id))
     res=Response(status_code=204);res.delete_cookie(COOKIE,path='/');return res
 class Model(BaseModel):model_config=ConfigDict(extra='forbid')
 class Profile(Model):
     name:str|None=Field(None,max_length=100);organisation:str|None=Field(None,max_length=150);job_title:str|None=Field(None,max_length=100);notify_deadlines:bool|None=None;notify_team:bool|None=None;notify_product:bool|None=None
 @app.get('/v1/me')
 def me(req:Request):
-    with tx() as c:o=actor(req,c);return get(c,o,'profile',o)
+    with tx() as c:
+        o=actor(req,c)
+        profile=get(c,o,'profile',o)
+        if MODE=='azure':
+            row=c.execute(text(
+                "SELECT m.role,o.name FROM identity.memberships m "
+                "JOIN identity.organisations o ON o.id=m.tenant_id "
+                "WHERE m.user_id=current_setting('bidsmith.user_id',true)::uuid "
+                "AND m.tenant_id=current_setting('bidsmith.tenant',true)::uuid AND m.active"
+            )).one_or_none()
+            if row is None: fail(403,'Active workspace membership required')
+            labels={'owner':'Owner','admin':'Bid Manager','editor':'Writer','reviewer':'Reviewer','viewer':'Viewer'}
+            profile['organisation']=row[1]
+            profile['role']=labels.get(str(row[0]),'Viewer')
+        return profile
 @app.patch('/v1/me')
 def patch_me(req:Request,data:Profile):
     with tx() as c:o=actor(req,c);p=get(c,o,'profile',o);p.update(data.model_dump(exclude_none=True));save(c,o,'profile',o,p);audit_event(c,o,'profile.update',o);return p
