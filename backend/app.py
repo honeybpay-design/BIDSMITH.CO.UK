@@ -1,5 +1,7 @@
 """BidSmith foundation: explicit sandbox or closed Azure pilot; no AI claims."""
-import os, json, time, secrets, hashlib, base64, re, uuid
+import os, json, time, secrets, hashlib, base64, re, uuid, logging
+logging.basicConfig(level=logging.INFO,format='%(levelname)s %(name)s %(message)s')
+log=logging.getLogger('bidsmith')
 from pathlib import Path
 from urllib.parse import urlsplit
 from contextlib import contextmanager
@@ -224,12 +226,21 @@ def callback(req:Request,code:str='',state:str=''):
         t=tokens['id_token']; key=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10).get_signing_key_from_jwt(t).key
         claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=cfg['issuer'],options={'require':['exp','iat','sub','iss','aud','nonce']})
         validate_claims(claims,TENANT_ID,CLIENT,f['nonce'],issuer=cfg['issuer'])
-    except Exception:fail(401,'Identity verification failed')
+    except Exception as exc:
+        log.warning('auth callback identity verification failed: %s: %s',type(exc).__name__,str(exc)[:300])
+        fail(401,'Identity verification failed')
     owner=digest(claims['iss']+'|'+claims['sub']);res=RedirectResponse('/workspace',303)
     email=claims.get('email') or (claims.get('emails') or [''])[0];name=claims.get('name') or email or 'Member'
-    with tx() as c:
-        sign_in(c,owner,{'name':str(name)[:100],'email':str(email)[:254],'organisation':''},
-                res,issuer=claims['iss'],subject=claims['sub'],organisation=f.get('organisation',''))
+    try:
+        with tx() as c:
+            sign_in(c,owner,{'name':str(name)[:100],'email':str(email)[:254],'organisation':''},
+                    res,issuer=claims['iss'],subject=claims['sub'],organisation=f.get('organisation',''))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.exception('auth callback provisioning failed: %s',type(exc).__name__)
+        fail(500,'Workspace provisioning failed')
+    log.info('auth callback provisioning ok')
     res.delete_cookie(flow_cookie,path='/')
     return res
 @app.post('/v1/auth/logout',status_code=204)
