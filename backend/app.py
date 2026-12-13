@@ -94,7 +94,7 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
         identity_id=c.execute(text('SELECT id FROM identity.users WHERE issuer=:issuer AND subject=:subject'),{'issuer':issuer,'subject':subject}).scalar_one_or_none()
         if identity_id is None: fail(500,'Identity mapping unavailable')
         user_id=identity_id
-        c.execute(text("SELECT set_config('bidsmith.user_id',:user_id,true)"),{'user_id':user_id})
+        c.execute(text("SELECT set_config('bidsmith.user_id',:user_id,true)"),{'user_id':str(user_id)})
         membership=c.execute(text(
             "SELECT tenant_id,role FROM identity.memberships "
             "WHERE user_id=:user_id AND active ORDER BY tenant_id LIMIT 1"
@@ -104,7 +104,7 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
             org_name=(organisation or '').strip()[:150]
             if not org_name:
                 org_name=(str(profile.get('name') or 'My')[:100] + "'s workspace")[:150]
-            c.execute(text("SELECT set_config('bidsmith.tenant',:tenant_id,true)"),{'tenant_id':tenant_id})
+            c.execute(text("SELECT set_config('bidsmith.tenant',:tenant_id,true)"),{'tenant_id':str(tenant_id)})
             c.execute(text("INSERT INTO identity.organisations(id,name) VALUES (:tenant_id,:name)"),
                       {'tenant_id':tenant_id,'name':org_name})
             c.execute(text(
@@ -115,7 +115,7 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
         else:
             tenant_id=membership[0]
             role=str(membership[1])
-            c.execute(text("SELECT set_config('bidsmith.tenant',:tenant_id,true)"),{'tenant_id':tenant_id})
+            c.execute(text("SELECT set_config('bidsmith.tenant',:tenant_id,true)"),{'tenant_id':str(tenant_id)})
             org_name=c.execute(text("SELECT name FROM identity.organisations WHERE id=:tenant_id"),
                                {'tenant_id':tenant_id}).scalar_one_or_none()
             if org_name is None: fail(403,'Workspace is unavailable')
