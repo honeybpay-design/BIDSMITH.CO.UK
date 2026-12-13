@@ -1,7 +1,7 @@
 """BidSmith foundation: explicit sandbox or closed Azure pilot; no AI claims."""
 import os, json, time, secrets, hashlib, base64, re
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Literal
@@ -68,8 +68,11 @@ def get(c,owner,kind,id):
 def save(c,owner,kind,id,data): c.execute(update(records).where(records.c.owner==owner,records.c.kind==kind,records.c.id==id).values(payload=json.dumps(data)))
 def list_for(c,owner,kind): return [json.loads(x) for x in c.execute(select(records.c.payload).where(records.c.owner==owner,records.c.kind==kind)).scalars()]
 def actor(req,c):
-    key=req.cookies.get(COOKIE,''); owner=c.execute(select(sessions.c.owner).where(sessions.c.id==digest(key),sessions.c.expires>int(time.time()))).scalar_one_or_none()
+    key=req.cookies.get(COOKIE,''); session_id=digest(key)
+    c.execute(text("SELECT set_config('bidsmith.session_id',:session_id,true)"),{'session_id':session_id})
+    owner=c.execute(select(sessions.c.owner).where(sessions.c.id==session_id,sessions.c.expires>int(time.time()))).scalar_one_or_none()
     if not owner: fail(401,'Sign in required')
+    c.execute(text("SELECT set_config('bidsmith.actor',:actor,true)"),{'actor':owner})
     return owner
 
 def cookie(res,key): res.set_cookie(COOKIE,key,httponly=True,secure=MODE!='local',samesite='lax',max_age=3600,path='/')
@@ -156,7 +159,10 @@ def callback(req:Request,code:str='',state:str=''):
     res.delete_cookie('bs_flow');return res
 @app.post('/v1/auth/logout',status_code=204)
 def logout(req:Request):
-    with tx() as c:c.execute(delete(sessions).where(sessions.c.id==digest(req.cookies.get(COOKIE,''))))
+    with tx() as c:
+        session_id=digest(req.cookies.get(COOKIE,''))
+        c.execute(text("SELECT set_config('bidsmith.session_id',:session_id,true)"),{'session_id':session_id})
+        c.execute(delete(sessions).where(sessions.c.id==session_id))
     res=Response(status_code=204);res.delete_cookie(COOKIE,path='/');return res
 class Model(BaseModel):model_config=ConfigDict(extra='forbid')
 class Profile(Model):
