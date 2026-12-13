@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, MetaData, Table, Column, String, Text, BigInteger, select, insert, update, delete, event, text
-from backend.entra_auth import validate_config, validate_discovery_document, validate_claims
+from backend.entra_auth import (validate_config, validate_discovery_document, validate_claims, build_authorization_url, expected_issuer)
 
 ROOT=Path(__file__).parent
 MODE=os.getenv('BIDSMITH_MODE','closed')
@@ -20,7 +20,9 @@ OIDC=os.getenv('OIDC_DISCOVERY_URL','')
 CLIENT=os.getenv('OIDC_CLIENT_ID','')
 SECRET=os.getenv('OIDC_CLIENT_SECRET','')
 TENANT_ID=os.getenv('ENTRA_TENANT_ID','').strip().lower()
-EXPECTED_ISSUER=f'https://login.microsoftonline.com/{TENANT_ID}/v2.0' if TENANT_ID else ''
+TENANT_DOMAIN=os.getenv('ENTRA_TENANT_DOMAIN','').strip().lower()
+USER_FLOW=os.getenv('ENTRA_USER_FLOW','').strip()
+EXPECTED_ISSUER=expected_issuer(TENANT_ID) if TENANT_ID else ''
 COOKIE='bs_session'
 # No cloud SQLite fallback. Closed mode exposes only public sample data and health.
 engine=None
@@ -32,8 +34,8 @@ elif MODE in ('azure','catalog'):
     from azure.identity import ManagedIdentityCredential
     host=os.environ['PGHOST']; user=os.environ['PGUSER']; identity=os.environ['AZURE_CLIENT_ID']
     if MODE=='azure':
-        if not (ORIGIN.startswith('https://') and CLIENT and SECRET and TENANT_ID): raise RuntimeError('Azure requires HTTPS, client credentials and ENTRA_TENANT_ID')
-        validate_config(TENANT_ID,OIDC)
+        if not (ORIGIN.startswith('https://') and CLIENT and SECRET and TENANT_ID and TENANT_DOMAIN and USER_FLOW): raise RuntimeError('Azure requires HTTPS, External ID tenant, user flow and confidential-client credentials')
+        validate_config(TENANT_ID,TENANT_DOMAIN,CLIENT,OIDC)
     if MODE=='catalog' and user!='id-bidsmith-api': raise RuntimeError('Catalog requires the read-only API identity')
     engine=create_engine(URL.create('postgresql+psycopg',username=user,host=host,database=os.getenv('PGDATABASE','bidsmith'),query={'sslmode':'verify-full','sslrootcert':'/etc/ssl/certs/ca-certificates.crt'}),pool_pre_ping=True,pool_recycle=1800)
     credential=ManagedIdentityCredential(client_id=identity)
@@ -125,21 +127,24 @@ def login(req:Request,return_to:str=''):
         with tx() as c:sign_in(c,owner,{'name':'Sandbox '+who.upper(),'email':who+'@example.invalid','organisation':'Synthetic organisation '+who.upper()},res)
         return res
     if MODE!='azure': fail(503,'Entra sign-in is not configured')
-    config=httpx.get(OIDC,timeout=10).raise_for_status().json(); validate_discovery_document(config,TENANT_ID); state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
+    config=httpx.get(OIDC,timeout=10).raise_for_status().json(); validate_discovery_document(config,TENANT_ID,TENANT_DOMAIN); state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-    with tx() as c:c.execute(insert(flows).values(id=digest(state),payload=json.dumps({'nonce':nonce,'verifier':verifier}),expires=int(time.time())+600))
-    url=config['authorization_endpoint']+'?'+urlencode({'client_id':CLIENT,'response_type':'code','redirect_uri':ORIGIN+'/v1/auth/callback','scope':'openid profile email','state':state,'nonce':nonce,'code_challenge':challenge,'code_challenge_method':'S256'})
+    with tx() as c:
+        c.execute(text("SELECT set_config('bidsmith.flow_id',:flow_id,true)"),{'flow_id':digest(state)})
+        c.execute(insert(flows).values(id=digest(state),payload=json.dumps({'nonce':nonce,'verifier':verifier}),expires=int(time.time())+600))
+    url=build_authorization_url(config['authorization_endpoint'],CLIENT,ORIGIN+'/v1/auth/callback',USER_FLOW,state,nonce,challenge)
     res=RedirectResponse(url,303);res.set_cookie('bs_flow',state,httponly=True,secure=True,samesite='lax',max_age=600);return res
 @app.get('/v1/auth/callback')
 def callback(req:Request,code:str='',state:str=''):
     if MODE!='azure' or not code or not state or not secrets.compare_digest(state,req.cookies.get('bs_flow','')):fail(400,'Invalid login flow')
     with tx() as c:
+        c.execute(text("SELECT set_config('bidsmith.flow_id',:flow_id,true)"),{'flow_id':digest(state)})
         raw=c.execute(delete(flows).where(flows.c.id==digest(state),flows.c.expires>int(time.time())).returning(flows.c.payload)).scalar_one_or_none()
     if not raw:fail(400,'Expired login flow')
     f=json.loads(raw)
     try:
         cfg=httpx.get(OIDC,timeout=10).raise_for_status().json()
-        validate_discovery_document(cfg,TENANT_ID)
+        validate_discovery_document(cfg,TENANT_ID,TENANT_DOMAIN)
         tokens=httpx.post(cfg['token_endpoint'],data={'grant_type':'authorization_code','client_id':CLIENT,'client_secret':SECRET,'code':code,'redirect_uri':ORIGIN+'/v1/auth/callback','code_verifier':f['verifier']},timeout=15).raise_for_status().json()
         t=tokens['id_token']; key=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10).get_signing_key_from_jwt(t).key
         claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=EXPECTED_ISSUER,options={'require':['exp','iat','sub','iss','aud','nonce']})
