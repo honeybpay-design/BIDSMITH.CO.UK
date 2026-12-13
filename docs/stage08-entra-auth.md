@@ -12,6 +12,43 @@
 
 Microsoft External ID uses the tenant's `ciamlogin.com` authority and a tenant-GUID issuer. The discovery URL is app-specific and should be copied from the app registration / Run user flow view, not guessed. The discovery URL normally contains an `appid` query parameter. The application validates the discovery issuer, OAuth endpoints, signing-key host, token tenant, audience, version and nonce.
 
+
+## Read-only customer-tenant inspection from Cloud Shell
+
+The production Cloud Shell session initially belongs to the workforce/resource tenant. In that state, Cloud Shell can reject `az account get-access-token --tenant <customer-tenant>` with a non-current-tenant restriction. Do not keep retrying that command.
+
+Use an explicit interactive tenant sign-in instead. This changes the active Azure CLI login context temporarily; it does not change any Azure resource:
+
+```bash
+CUSTOMER_TENANT="c1ff0d20-e48e-4ab1-8b80-40894d3d4be9"
+RESOURCE_TENANT="fa1b3148-0425-4050-9d91-089aa25522ac"
+SUBSCRIPTION="73902854-4738-4fc7-9e64-cdd6f8cfb6e3"
+
+az config set core.login_experience_v2=off
+az login --tenant "$CUSTOMER_TENANT" --allow-no-subscriptions --use-device-code
+az account show --query "{tenant:tenantId,user:user.name}" -o json
+
+GRAPH_TOKEN="$(az account get-access-token --resource-type ms-graph --query accessToken -o tsv)"
+curl -fsS -H "Authorization: Bearer $GRAPH_TOKEN" \
+  "https://graph.microsoft.com/v1.0/applications?\$filter=startswith(displayName%2C%27BidSmith%27)&\$select=displayName%2CappId%2CsignInAudience%2Cweb" \
+  | jq -c '.value[] | {displayName,appId,signInAudience,redirectUris:.web.redirectUris}'
+curl -fsS -H "Authorization: Bearer $GRAPH_TOKEN" \
+  "https://graph.microsoft.com/beta/identity/b2cUserFlows?\$select=id,userFlowType,displayName" \
+  | jq -c '.value[] | {id,userFlowType,displayName}'
+unset GRAPH_TOKEN
+```
+
+After the read-only lookup, restore the resource-tenant context before running any Azure resource command:
+
+```bash
+az login --tenant "$RESOURCE_TENANT" --use-device-code
+az account set --subscription "$SUBSCRIPTION"
+az account show --query "{tenant:tenantId,subscription:name}" -o json
+az config set core.login_experience_v2=on
+```
+
+If Microsoft Graph returns HTTP 403, the CLI identity lacks the required directory-read permission; that does not prove that the application or user flow is absent. Verify them in the Microsoft Entra admin center instead. Never paste access tokens, client secrets or device codes into chat.
+
 ## Application behaviour
 
 - Server-side confidential web application; Authorization Code + PKCE.
