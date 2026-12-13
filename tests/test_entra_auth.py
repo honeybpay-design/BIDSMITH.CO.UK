@@ -135,6 +135,36 @@ def test_authorization_url_includes_customer_user_flow_and_pkce():
     assert q["nonce"] == [NONCE]
 
 
+def test_sign_up_authorization_url_uses_prompt_create():
+    url = build_authorization_url(
+        discovery()["authorization_endpoint"], CLIENT,
+        "https://bidsmith-foundation.example/v1/auth/callback",
+        FLOW, "state-value", NONCE, "challenge-value", prompt="create",
+    )
+    q = parse_qs(urlsplit(url).query)
+    assert q["prompt"] == ["create"]
+    assert q["p"] == [FLOW]
+
+
+def test_sign_in_authorization_url_does_not_force_prompt():
+    url = build_authorization_url(
+        discovery()["authorization_endpoint"], CLIENT,
+        "https://bidsmith-foundation.example/v1/auth/callback",
+        FLOW, "state-value", NONCE, "challenge-value",
+    )
+    q = parse_qs(urlsplit(url).query)
+    assert "prompt" not in q
+
+
+def test_unsupported_authorization_prompt_rejected():
+    with pytest.raises(ValueError):
+        build_authorization_url(
+            discovery()["authorization_endpoint"], CLIENT,
+            "https://bidsmith-foundation.example/v1/auth/callback",
+            FLOW, "state-value", NONCE, "challenge-value", prompt="signup",
+        )
+
+
 def test_valid_claims():
     validate_claims(claims(), TENANT, CLIENT, NONCE)
 
