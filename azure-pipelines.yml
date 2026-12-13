@@ -26,6 +26,8 @@ jobs:
         displayName: Install dependencies
       - script: pytest -q tests
         displayName: Run tests
+        env:
+          PYTHONPATH: $(Build.SourcesDirectory)
   - job: frontend_build
     displayName: frontend-build
     steps:
