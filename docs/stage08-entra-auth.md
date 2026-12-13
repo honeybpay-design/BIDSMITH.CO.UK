@@ -35,7 +35,7 @@ Set these only after confirming the app registration in the customer tenant and 
 - \`PUBLIC_ORIGIN\`: current HTTPS Container App origin.
 - Redirect URI: \`<PUBLIC_ORIGIN>/v1/auth/callback\`.
 
-The app registration and client secret were not independently verified by this code change. Do not switch the live app from \`catalog\` to \`azure\` until the exact application ID, user-flow policy, redirect URI, Key Vault reference, database migrations and first-owner membership have been verified.
+Before applying the database migration, verify the customer-tenant app registration and exact callback URI. The guarded migration command is `bash deploy/stage08-apply-migration.sh` from the repository root; it checks the Azure resource tenant, verifies prerequisite migrations and the API role, applies migration 004 transactionally, and reads back RLS policies and grants. It does not create an organisation or membership. The app registration and client secret were not independently verified by this code change. Do not switch the live app from \`catalog\` to \`azure\` until the exact application ID, user-flow policy, redirect URI, Key Vault reference, database migrations and first-owner membership have been verified.
 
 ## Database and release gates
 
@@ -46,3 +46,10 @@ The existing API image is still \`catalog\` mode and intentionally returns 503 f
 ## Not performed by this PR
 
 No app registration creation, client-secret creation, Key Vault write, Container App configuration change, production deployment, Stripe setup, DNS change or customer-data activation.
+
+
+## Microsoft references
+
+- [External ID token issuers and CIAM discovery endpoints](https://learn.microsoft.com/en-us/entra/identity-platform/security-tokens)
+- [Test a sign-up and sign-in user flow](https://learn.microsoft.com/en-us/entra/external-id/customers/how-to-test-user-flows)
+- [External ID custom URL domains and authorization endpoints](https://learn.microsoft.com/en-us/entra/external-id/customers/how-to-custom-url-domain)
