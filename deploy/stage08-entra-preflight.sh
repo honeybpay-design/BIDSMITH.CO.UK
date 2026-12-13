@@ -21,16 +21,21 @@ printf 'AZURE_RESOURCE_TENANT=%s\n' "$ACTUAL_RESOURCE_TENANT"
 
 echo "=== CUSTOMER EXTERNAL TENANT ==="
 printf 'Tenant ID: %s\nTenant domain: %s\n' "$CUSTOMER_TENANT" "$CUSTOMER_DOMAIN"
-echo "=== BidSmith app registrations in customer tenant (IDs and redirect URIs only) ==="
-az ad app list --tenant "$CUSTOMER_TENANT" --filter "startsWith(displayName,'BidSmith')" \
-  --query "[].{displayName:displayName,appId:appId,objectId:id,signInAudience:signInAudience,redirectUris:web.redirectUris}" -o json \
-  || echo "App registration lookup unavailable; no changes made."
-
-echo "=== Customer user flows (read-only Microsoft Graph query) ==="
-az rest --method get \
-  --url "https://graph.microsoft.com/beta/identity/b2cUserFlows" \
-  --query "value[].{id:id,userFlowType:userFlowType,displayName:displayName}" -o table \
-  || echo "User-flow Graph read unavailable; use the Entra portal to verify the existing flow."
+echo "=== Customer-tenant app registrations and user flows (read-only; no credentials) ==="
+GRAPH_TOKEN=""
+if GRAPH_TOKEN="$(az account get-access-token --tenant "$CUSTOMER_TENANT" --resource-type ms-graph --query accessToken -o tsv 2>/dev/null)" && [[ -n "$GRAPH_TOKEN" ]]; then
+  curl -fsS -H "Authorization: Bearer $GRAPH_TOKEN" \
+    "https://graph.microsoft.com/v1.0/applications?\$filter=startswith(displayName%2C%27BidSmith%27)&\$select=displayName%2CappId%2CsignInAudience%2Cweb" \
+    | jq -c '.value[] | {displayName,appId,signInAudience,redirectUris:.web.redirectUris}' \
+    || echo "App registration lookup unavailable; no changes made."
+  curl -fsS -H "Authorization: Bearer $GRAPH_TOKEN" \
+    "https://graph.microsoft.com/beta/identity/b2cUserFlows?\$select=id,userFlowType,displayName" \
+    | jq -c '.value[] | {id,userFlowType,displayName}' \
+    || echo "User-flow lookup unavailable; use the Entra portal to verify the existing flow."
+else
+  echo "Could not obtain a read-only Graph token for the customer tenant; no changes made."
+fi
+unset GRAPH_TOKEN
 
 echo "=== Container App runtime configuration (no secret values) ==="
 az containerapp show -g "$RG" -n "$APP" \
