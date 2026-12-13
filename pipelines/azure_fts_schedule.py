@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import os, time
 
 UTC = timezone.utc
-HISTORY_START = datetime(2021, 1, 1, tzinfo=UTC)
+HISTORY_START = datetime(2025, 2, 24, tzinfo=UTC)
 WRAPPER_LOCK = 72202706
 
 def parse(value):

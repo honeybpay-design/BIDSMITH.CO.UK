@@ -43,7 +43,7 @@ if [[ "$EXISTING" == "$JOB" ]]; then
   echo 'Existing ingestion job preserved. No new job or run created.'; exit 0
 fi
 step approval
-printf '%s\n' 'Reuse the verified image. Create ONE scheduled Container Apps Job in rg-bidsmith-uk-prod; no new database, no image build, no preview/DNS/auth changes.' 'Schedule every two hours UTC, 0.5 vCPU / 1 GiB, maximum 30 minutes per execution. Actual job, database, storage and log charges apply.' 'First ingest the latest seven days, then bounded historical batches from 2021-01-01. The job continues independently of Cloud Shell. No customer data or AI calls.'
+printf '%s\n' 'Reuse the verified image. Create ONE scheduled Container Apps Job in rg-bidsmith-uk-prod; no new database, no image build, no preview/DNS/auth changes.' 'Schedule every two hours UTC, 0.5 vCPU / 1 GiB, maximum 30 minutes per execution. Actual job, database, storage and log charges apply.' 'First ingest the latest seven days, then bounded historical batches from 2025-02-24. The job continues independently of Cloud Shell. No customer data or AI calls.'
 read -r -p 'Type START-FTS to create the ingestion job: ' ACK
 [[ "$ACK" == START-FTS ]] || exit 0
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
@@ -54,7 +54,7 @@ from datetime import datetime, timedelta, timezone
 import os, time
 
 UTC = timezone.utc
-HISTORY_START = datetime(2021, 1, 1, tzinfo=UTC)
+HISTORY_START = datetime(2025, 2, 24, tzinfo=UTC)
 WRAPPER_LOCK = 72202706
 
 def parse(value):
