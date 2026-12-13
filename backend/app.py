@@ -195,6 +195,8 @@ def form(kind,data):
 def enquiry(data:Enquiry):return form('enquiry',data)
 @app.post('/v1/price-alerts',status_code=201)
 def alert(data:Alert):return form('alert',data)
+from backend.document_workflow import install as install_document_workflow
+install_document_workflow(app,engine,actor,MODE)
 @app.api_route('/v1/{rest:path}',methods=['GET','POST','PATCH','DELETE','PUT'])
 def unknown(rest:str):fail(404,'Not implemented in this foundation')
 DIST=Path(os.getenv('WEB_DIST',str(ROOT.parent/'web'/'dist')))
