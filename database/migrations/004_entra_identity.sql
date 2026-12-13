@@ -8,7 +8,41 @@ CREATE POLICY bs_entra_user_insert ON identity.users
    encode(sha256(convert_to(issuer||'|'||subject,'UTF8')),'hex')
    = current_setting('bidsmith.actor',true)
  );
-GRANT INSERT ON identity.users TO "id-bidsmith-api";
+CREATE POLICY bs_entra_user_select ON identity.users
+ FOR SELECT TO "id-bidsmith-api"
+ USING (
+   encode(sha256(convert_to(issuer||'|'||subject,'UTF8')),'hex')
+   = current_setting('bidsmith.actor',true)
+ );
+
+-- Replace the earlier broad workspace-membership discovery policy. The API can
+-- discover only active memberships belonging to the verified current user.
+DROP POLICY IF EXISTS bs_ws_own_memberships ON identity.memberships;
+CREATE POLICY bs_entra_membership_select ON identity.memberships
+ FOR SELECT TO "id-bidsmith-api"
+ USING (active AND user_id::text=current_setting('bidsmith.user_id',true));
+CREATE POLICY bs_entra_membership_insert ON identity.memberships
+ FOR INSERT TO "id-bidsmith-api"
+ WITH CHECK (
+   active AND role='owner'
+   AND user_id::text=current_setting('bidsmith.user_id',true)
+   AND tenant_id::text=current_setting('bidsmith.tenant',true)
+ );
+
+CREATE POLICY bs_entra_org_select ON identity.organisations
+ FOR SELECT TO "id-bidsmith-api"
+ USING (id::text=current_setting('bidsmith.tenant',true));
+CREATE POLICY bs_entra_org_insert ON identity.organisations
+ FOR INSERT TO "id-bidsmith-api"
+ WITH CHECK (
+   id::text=current_setting('bidsmith.tenant',true)
+   AND length(btrim(name)) BETWEEN 1 AND 150
+ );
+
+GRANT USAGE ON SCHEMA identity TO "id-bidsmith-api";
+GRANT SELECT,INSERT ON identity.users TO "id-bidsmith-api";
+GRANT SELECT,INSERT ON identity.organisations TO "id-bidsmith-api";
+GRANT SELECT,INSERT ON identity.memberships TO "id-bidsmith-api";
 
 CREATE TABLE IF NOT EXISTS public.bs_records(
  id varchar(64) PRIMARY KEY,
@@ -21,8 +55,12 @@ CREATE INDEX IF NOT EXISTS ix_bs_records_owner ON public.bs_records(owner);
 CREATE TABLE IF NOT EXISTS public.bs_sessions(
  id varchar(64) PRIMARY KEY,
  owner varchar(64) NOT NULL,
- expires bigint NOT NULL
+ expires bigint NOT NULL,
+ user_id uuid,
+ tenant_id uuid
 );
+ALTER TABLE public.bs_sessions ADD COLUMN IF NOT EXISTS user_id uuid;
+ALTER TABLE public.bs_sessions ADD COLUMN IF NOT EXISTS tenant_id uuid;
 
 CREATE TABLE IF NOT EXISTS public.bs_flows(
  id varchar(64) PRIMARY KEY,
@@ -66,7 +104,11 @@ CREATE POLICY bs_sessions_select_presented ON public.bs_sessions
  USING (id=current_setting('bidsmith.session_id',true));
 CREATE POLICY bs_sessions_insert_self ON public.bs_sessions
  FOR INSERT TO "id-bidsmith-api"
- WITH CHECK (owner=current_setting('bidsmith.actor',true));
+ WITH CHECK (
+   owner=current_setting('bidsmith.actor',true)
+   AND user_id::text=current_setting('bidsmith.user_id',true)
+   AND tenant_id::text=current_setting('bidsmith.tenant',true)
+ );
 CREATE POLICY bs_sessions_delete_presented ON public.bs_sessions
  FOR DELETE TO "id-bidsmith-api"
  USING (id=current_setting('bidsmith.session_id',true));
