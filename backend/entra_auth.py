@@ -103,9 +103,12 @@ def build_authorization_url(
     state: str,
     nonce: str,
     challenge: str,
+    prompt: str | None = None,
 ) -> str:
     if not user_flow or len(user_flow) > 128:
         raise ValueError("ENTRA_USER_FLOW must be configured")
+    if prompt not in (None, "create", "login"):
+        raise ValueError("Unsupported External ID prompt")
     parsed = urlparse(endpoint)
     query = dict(parse_qsl(parsed.query, keep_blank_values=True))
     query.update({
@@ -120,6 +123,8 @@ def build_authorization_url(
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     })
+    if prompt:
+        query["prompt"] = prompt
     return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, urlencode(query), ""))
 
 
