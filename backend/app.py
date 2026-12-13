@@ -22,6 +22,7 @@ SECRET=os.getenv('OIDC_CLIENT_SECRET','')
 TENANT_ID=os.getenv('ENTRA_TENANT_ID','').strip().lower()
 TENANT_DOMAIN=os.getenv('ENTRA_TENANT_DOMAIN','').strip().lower()
 USER_FLOW=os.getenv('ENTRA_USER_FLOW','').strip()
+VAULT=os.getenv('KEY_VAULT_URL','').rstrip('/')
 COOKIE='bs_session'
 # No cloud SQLite fallback. Closed mode exposes only public sample data and health.
 engine=None
@@ -32,12 +33,20 @@ elif MODE in ('azure','catalog'):
     from sqlalchemy.engine import URL
     from azure.identity import ManagedIdentityCredential
     host=os.environ['PGHOST']; user=os.environ['PGUSER']; identity=os.environ['AZURE_CLIENT_ID']
+    credential=ManagedIdentityCredential(client_id=identity)
+    if MODE=='azure' and not SECRET and VAULT:
+        # Container Apps Key Vault secret references cannot fetch from this
+        # private vault; the app reads it at startup via the private endpoint
+        # using its managed identity instead. Value is never logged.
+        kv_token=credential.get_token('https://vault.azure.net/.default').token
+        kv_response=httpx.get(f'{VAULT}/secrets/oidc-client-secret',params={'api-version':'7.4'},headers={'Authorization':f'Bearer {kv_token}'},timeout=15)
+        kv_response.raise_for_status()
+        SECRET=kv_response.json()['value']
     if MODE=='azure':
         if not (ORIGIN.startswith('https://') and CLIENT and SECRET and TENANT_ID and TENANT_DOMAIN and USER_FLOW): raise RuntimeError('Azure requires HTTPS, External ID tenant, user flow and confidential-client credentials')
         validate_config(TENANT_ID,TENANT_DOMAIN,CLIENT,OIDC)
     if MODE=='catalog' and user!='id-bidsmith-api': raise RuntimeError('Catalog requires the read-only API identity')
     engine=create_engine(URL.create('postgresql+psycopg',username=user,host=host,database=os.getenv('PGDATABASE','bidsmith'),query={'sslmode':'verify-full','sslrootcert':'/etc/ssl/certs/ca-certificates.crt'}),pool_pre_ping=True,pool_recycle=1800)
-    credential=ManagedIdentityCredential(client_id=identity)
     @event.listens_for(engine,'do_connect')
     def token(dialect,conn_rec,cargs,cparams): cparams['password']=credential.get_token('https://ossrdbms-aad.database.windows.net/.default').token
 elif MODE!='closed': raise RuntimeError('Unknown mode')
