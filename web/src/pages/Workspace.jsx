@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import * as api from "../lib/api.js";
+import EvidenceReview from "./EvidenceReview.tsx";
 import { Link } from "react-router";
 import { Logo, Words } from "../components/ui.jsx";
 import SiteFooter from "../components/SiteFooter.jsx";
@@ -675,6 +676,7 @@ function Settings({ user, onUser }) {
 const NAV = [
   ["overview", "Dashboard", LayoutDashboard],
   ["bids", "Bids", Briefcase],
+  ["evidence", "Evidence review", ShieldCheck],
   ["team", "Team", Users],
   ["settings", "Settings", Settings2],
 ];
@@ -702,7 +704,7 @@ function Dashboard({ user, onSignOut, onUser }) {
   useEffect(() => { reload(); }, [reload]);
 
   const first = (user.name || "there").split(" ")[0];
-  const titles = { overview: `Welcome, ${first}.`, bids: "Your bids", team: "Your team", settings: "Settings" };
+  const titles = { overview: `Welcome, ${first}.`, bids: "Your bids", evidence: "Evidence review", team: "Your team", settings: "Settings" };
 
   const item = ([id, label, Icon]) => (
     <button
@@ -750,6 +752,7 @@ function Dashboard({ user, onSignOut, onUser }) {
           {loadError && <p role="alert" className="mb-6 rounded-md bg-rose-soft px-4 py-3 font-medium text-rose-ink">We couldn’t load your workspace just now. Please refresh the page.</p>}
           {tab === "overview" && <Overview user={user} team={team} bids={bids} go={setTab} />}
           {tab === "bids" && <Bids user={user} team={team} bids={bids} reload={reload} />}
+          {tab === "evidence" && <EvidenceReview />}
           {tab === "team" && <Team user={user} team={team} reload={reload} />}
           {tab === "settings" && <Settings user={user} onUser={onUser} />}
         </div>

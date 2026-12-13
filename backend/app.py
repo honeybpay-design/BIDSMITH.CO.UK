@@ -197,6 +197,8 @@ def enquiry(data:Enquiry):return form('enquiry',data)
 def alert(data:Alert):return form('alert',data)
 from backend.document_workflow import install as install_document_workflow
 install_document_workflow(app,engine,actor,MODE)
+from backend.workspace_review import install as install_workspace_review
+install_workspace_review(app,engine,actor,MODE)
 @app.api_route('/v1/{rest:path}',methods=['GET','POST','PATCH','DELETE','PUT'])
 def unknown(rest:str):fail(404,'Not implemented in this foundation')
 DIST=Path(os.getenv('WEB_DIST',str(ROOT.parent/'web'/'dist')))

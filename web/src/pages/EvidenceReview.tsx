@@ -1,0 +1,24 @@
+import { useEffect, useState } from 'react';
+type Membership = {tenant_id:string; role:string};
+type Answer = {task:string; status:'supported'|'missing'; evidence_id:string|null; quote:string|null};
+type Evidence = {id:string; page:number; quote:string; source_sha256:string; derived_sha256:string};
+type ReviewCase = {id:string; version:number; label:string; decision:'approve'|'reject'|null; can_review:boolean; snapshot:{gate:string; snapshot_sha256:string; policy_version:string; mandatory_missing:string[]; draft:{answers:Answer[]}; evidence:Evidence[]}};
+async function request<T>(path:string, body?:object):Promise<T> {
+  const res=await fetch(path,{credentials:'same-origin',cache:'no-store',method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+  if(!res.ok) throw new Error(res.status===404||res.status===503?'Review workspace is not enabled.':res.status===409?'The version changed or cannot be approved. Refresh and review again.':res.status===401?'Sign in again.':'Request denied or unavailable.');
+  return res.json();
+}
+const button='inline-flex min-h-11 items-center rounded-md border border-line px-4 py-2 font-semibold disabled:opacity-50';
+export default function EvidenceReview(){
+  const [memberships,setMemberships]=useState<Membership[]>([]),[tenant,setTenant]=useState(''),[cases,setCases]=useState<ReviewCase[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
+  useEffect(()=>{let active=true;request<{items:Membership[]}>('/v1/review-workspace/memberships').then(r=>{if(active){setMemberships(r.items);setTenant(r.items[0]?.tenant_id||'')}}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[]);
+  useEffect(()=>{let active=true;setCases([]);if(tenant){setError('');request<{items:ReviewCase[]}>(`/v1/tenants/${encodeURIComponent(tenant)}/review-cases`).then(r=>{if(active)setCases(r.items)}).catch(e=>{if(active)setError(e.message)})}return()=>{active=false}},[tenant,reload]);
+  async function decide(c:ReviewCase,decision:'approve'|'reject'){
+    const selected=tenant;setBusy(true);setError('');
+    try{await request(`/v1/tenants/${encodeURIComponent(selected)}/review-cases/${encodeURIComponent(c.id)}/decision`,{version:c.version,snapshot_sha256:c.snapshot.snapshot_sha256,decision});setReload(n=>n+1)}catch(e){setError(e instanceof Error?e.message:'Request failed')}finally{setBusy(false)}
+  }
+  return <section className="space-y-5"><div className="rounded-xl border border-line bg-white p-5"><h2 className="text-2xl font-bold">Evidence review</h2><p className="mt-2 text-muted">Synthetic integration only. Independent review of exact versions. No customer documents, compliance certification or export.</p>{memberships.length>0&&<label className="mt-4 block font-semibold">Organisation scope<select className="mt-2 block w-full rounded-md border border-line p-3" disabled={busy} value={tenant} onChange={e=>{setCases([]);setTenant(e.target.value)}}>{memberships.map(m=><option key={m.tenant_id} value={m.tenant_id}>{m.tenant_id} · {m.role}</option>)}</select></label>}<button type="button" className={button+' mt-3'} disabled={busy||!tenant} onClick={()=>setReload(n=>n+1)}>Refresh review cases</button>{error&&<p role="alert" className="mt-3 text-rose-ink">{error}</p>}</div>
+  {cases.length===0&&tenant&&!error&&<p className="text-muted">No review cases loaded.</p>}
+  {cases.map(c=><article key={c.id} className="rounded-xl border border-line bg-white p-5 space-y-3"><h3 className="text-xl font-bold">{c.label==='stage06-evidence'?'AI evidence review':'Deterministic test fixture'} · Version {c.version}</h3><p className="font-semibold">{c.snapshot.gate==='BLOCKED'?'Blocked — mandatory evidence missing or review failed':'Independent human review required'}{c.decision?' · '+c.decision+' (synthetic)':''}</p><p className="text-sm text-muted break-all">Snapshot {c.snapshot.snapshot_sha256} · {c.snapshot.policy_version}</p>{c.snapshot.draft.answers.map(a=><div key={a.task} className="rounded-md border border-line p-3"><p className="font-semibold capitalize">{a.task} — {a.status}</p><p>{a.quote||'No supporting evidence'}</p>{c.snapshot.evidence.filter(e=>e.id===a.evidence_id).map(e=><details key={e.id} className="mt-2 text-sm"><summary>Evidence page {e.page}</summary><p className="break-all">Original SHA-256: {e.source_sha256}</p><p className="break-all">Derivative SHA-256: {e.derived_sha256}</p></details>)}</div>)}<div className="flex flex-wrap gap-2"><button className={button} disabled={busy||!c.can_review||c.snapshot.gate!=='HUMAN_REVIEW_REQUIRED'} onClick={()=>decide(c,'approve')}>Approve exact version</button><button className={button} disabled={busy||!c.can_review} onClick={()=>decide(c,'reject')}>Reject exact version</button></div><p className="text-sm text-muted">Production export disabled.</p></article>)}
+  </section>
+}
