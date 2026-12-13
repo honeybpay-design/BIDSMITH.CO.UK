@@ -1,35 +1,53 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router";
 import Layout from "./components/Layout.jsx";
-import Home from "./pages/Home.jsx";
-import Platform from "./pages/Platform.jsx";
-import Tracker from "./pages/Tracker.jsx";
-import Trust from "./pages/Trust.jsx";
-import Pricing from "./pages/Pricing.jsx";
-import Preview from "./pages/Preview.jsx";
-import EarlyAccess from "./pages/EarlyAccess.jsx";
-import Workspace from "./pages/Workspace.jsx";
-import { Privacy, Terms, Accessibility, Cookies, HowWeUseAI } from "./pages/Legal.jsx";
-import NotFound from "./pages/NotFound.jsx";
+
+const Home = lazy(() => import("./pages/Home.jsx"));
+const Platform = lazy(() => import("./pages/Platform.jsx"));
+const Tracker = lazy(() => import("./pages/Tracker.jsx"));
+const Trust = lazy(() => import("./pages/Trust.jsx"));
+const Pricing = lazy(() => import("./pages/Pricing.jsx"));
+const Preview = lazy(() => import("./pages/Preview.jsx"));
+const EarlyAccess = lazy(() => import("./pages/EarlyAccess.jsx"));
+const Workspace = lazy(() => import("./pages/Workspace.jsx"));
+const NotFound = lazy(() => import("./pages/NotFound.jsx"));
+const Privacy = lazy(() => import("./pages/Legal.jsx").then((m) => ({ default: m.Privacy })));
+const Terms = lazy(() => import("./pages/Legal.jsx").then((m) => ({ default: m.Terms })));
+const Accessibility = lazy(() => import("./pages/Legal.jsx").then((m) => ({ default: m.Accessibility })));
+const Cookies = lazy(() => import("./pages/Legal.jsx").then((m) => ({ default: m.Cookies })));
+const HowWeUseAI = lazy(() => import("./pages/Legal.jsx").then((m) => ({ default: m.HowWeUseAI })));
+
+function PageLoading() {
+  return (
+    <main role="status" aria-live="polite" className="mx-auto flex min-h-[40vh] max-w-7xl items-center justify-center px-6 py-16 text-sm font-medium text-muted">
+      Loading BidSmith…
+    </main>
+  );
+}
+
+function page(element) {
+  return <Suspense fallback={<PageLoading />}>{element}</Suspense>;
+}
 
 export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route path="/" element={<Home />} />
-        <Route path="/platform" element={<Platform />} />
-        <Route path="/compliance-tracker" element={<Tracker />} />
-        <Route path="/trust" element={<Trust />} />
-        <Route path="/pricing" element={<Pricing />} />
-        <Route path="/preview" element={<Preview />} />
-        <Route path="/early-access" element={<EarlyAccess />} />
-        <Route path="/privacy" element={<Privacy />} />
-        <Route path="/terms" element={<Terms />} />
-        <Route path="/accessibility" element={<Accessibility />} />
-        <Route path="/cookies" element={<Cookies />} />
-        <Route path="/how-we-use-ai" element={<HowWeUseAI />} />
-        <Route path="*" element={<NotFound />} />
+        <Route path="/" element={page(<Home />)} />
+        <Route path="/platform" element={page(<Platform />)} />
+        <Route path="/compliance-tracker" element={page(<Tracker />)} />
+        <Route path="/trust" element={page(<Trust />)} />
+        <Route path="/pricing" element={page(<Pricing />)} />
+        <Route path="/preview" element={page(<Preview />)} />
+        <Route path="/early-access" element={page(<EarlyAccess />)} />
+        <Route path="/privacy" element={page(<Privacy />)} />
+        <Route path="/terms" element={page(<Terms />)} />
+        <Route path="/accessibility" element={page(<Accessibility />)} />
+        <Route path="/cookies" element={page(<Cookies />)} />
+        <Route path="/how-we-use-ai" element={page(<HowWeUseAI />)} />
+        <Route path="*" element={page(<NotFound />)} />
       </Route>
-      <Route path="/workspace" element={<Workspace />} />
+      <Route path="/workspace" element={page(<Workspace />)} />
     </Routes>
   );
 }
