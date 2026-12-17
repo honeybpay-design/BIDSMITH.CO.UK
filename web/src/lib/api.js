@@ -69,7 +69,7 @@ export const bids = resource("/v1/bids");
 export const team = resource("/v1/team-members");
 
 export const opportunities = {
-  async list(query = "", offset = 0) { return request("/v1/opportunities?" + new URLSearchParams({ q: query, offset: String(offset) })); },
+  async list(query = "", offset = 0, limit = 25) { return request("/v1/opportunities?" + new URLSearchParams({ q: query, offset: String(offset), limit: String(limit) })); },
 };
 
 export const earlyAccess = {
