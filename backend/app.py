@@ -74,6 +74,53 @@ def tx():
     if engine is None or MODE=='catalog': fail(503,'Pilot not enabled')
     with engine.begin() as c: yield c
 
+# --- Stage 08 hardening -------------------------------------------------
+# In-memory per-IP rate limiting. Production currently runs a single replica
+# (min=max=1), so this is effective today; if the app scales out, move this
+# to a shared store (e.g. Redis / Service Bus) or Azure Front Door rules.
+_rate_hits={}
+def rate_limit(req,bucket,limit,window=60):
+    fwd=req.headers.get('x-forwarded-for','').split(',')[0].strip()
+    ip=fwd or (req.client.host if req.client else 'unknown')
+    key=(bucket,ip); now_ts=time.time()
+    hits=[t for t in _rate_hits.get(key,[]) if now_ts-t<window]
+    if len(hits)>=limit:
+        log.warning('rate limit hit bucket=%s',bucket)
+        fail(429,'Too many attempts. Please wait a minute and try again.')
+    hits.append(now_ts); _rate_hits[key]=hits
+    if len(_rate_hits)>10000: _rate_hits.clear()
+
+# OIDC discovery + JWKS cached with TTL instead of fetched per request.
+_oidc_cache={'at':0.0,'config':None,'jwks':None}
+OIDC_TTL=3600
+def oidc_config():
+    if _oidc_cache['config'] and time.time()-_oidc_cache['at']<OIDC_TTL:
+        return _oidc_cache['config']
+    config=httpx.get(OIDC,timeout=10).raise_for_status().json()
+    validate_discovery_document(config,TENANT_ID,TENANT_DOMAIN)
+    _oidc_cache.update(at=time.time(),config=config,jwks=None)
+    return config
+def oidc_signing_key(cfg,token):
+    if _oidc_cache['jwks'] is None or time.time()-_oidc_cache['at']>=OIDC_TTL:
+        _oidc_cache['jwks']=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10)
+    try:
+        return _oidc_cache['jwks'].get_signing_key_from_jwt(token).key
+    except Exception:
+        # Key rotation: refresh once, then let the caller fail closed.
+        _oidc_cache['jwks']=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10)
+        return _oidc_cache['jwks'].get_signing_key_from_jwt(token).key
+
+def cleanup_expired(c):
+    # Opportunistic cleanup. RLS presented-token policies mean the API role
+    # can only delete rows it can present, so in production this mainly
+    # clears the caller's own expired rows; a scheduled admin job should do
+    # the full sweep (Stage 09 item). Never block sign-in on cleanup.
+    try:
+        c.execute(delete(flows).where(flows.c.expires<=int(time.time())))
+        c.execute(delete(sessions).where(sessions.c.expires<=int(time.time())))
+    except Exception:
+        log.warning('expired flow/session cleanup skipped')
+
 def audit_event(c,owner,action,target): c.execute(insert(audit).values(id=uid(),owner=owner,action=action,target=target,created=now()))
 def put(c,owner,kind,data,id=None):
     id=id or uid(); data={**data,'id':id}; c.execute(insert(records).values(id=id,owner=owner,kind=kind,payload=json.dumps(data)));return data
@@ -181,6 +228,7 @@ def opportunities(q: str = Query('', max_length=200), limit: int = Query(25, ge=
         return search(conn, q, limit, offset)
 @app.get('/v1/auth/login')
 def login(req:Request,intent:str='signin',organisation:str=''):
+    rate_limit(req,'auth-login',20)
     if intent not in ('signin','signup'): fail(400,'Invalid authentication intent')
     if len(organisation)>150: fail(422,'Organisation name is too long')
     if MODE=='local':
@@ -190,12 +238,12 @@ def login(req:Request,intent:str='signin',organisation:str=''):
         with tx() as c:sign_in(c,owner,{'name':'Sandbox '+who.upper(),'email':who+'@example.invalid','organisation':'Synthetic organisation '+who.upper()},res)
         return res
     if MODE!='azure': fail(503,'Entra sign-in is not configured')
-    config=httpx.get(OIDC,timeout=10).raise_for_status().json()
-    validate_discovery_document(config,TENANT_ID,TENANT_DOMAIN)
+    config=oidc_config()
     state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     with tx() as c:
         set_db_context(c,'bidsmith.flow_id',digest(state))
+        cleanup_expired(c)
         c.execute(insert(flows).values(id=digest(state),payload=json.dumps({
             'nonce':nonce,'verifier':verifier,'organisation':organisation.strip()
         }),expires=int(time.time())+600))
@@ -208,8 +256,14 @@ def login(req:Request,intent:str='signin',organisation:str=''):
     res.set_cookie(flow_cookie,state,httponly=True,secure=True,samesite='lax',max_age=600,path='/')
     return res
 @app.get('/v1/auth/callback')
-def callback(req:Request,code:str='',state:str=''):
+def callback(req:Request,code:str='',state:str='',error:str='',error_description:str=''):
+    rate_limit(req,'auth-callback',30)
     if MODE!='azure': fail(503,'Entra sign-in is not configured')
+    if error:
+        # Entra returned an error (e.g. user cancelled, consent denied).
+        # Log the error code only; never reflect provider text to the user.
+        log.warning('auth callback provider error: %s',error[:100])
+        return RedirectResponse('/workspace?auth_error=1',303)
     if not code or not state: fail(400,'Authentication response is missing code or state')
     flow_cookie='bs_flow_'+digest(state)[:16]
     if not secrets.compare_digest(state,req.cookies.get(flow_cookie,'')):
@@ -220,10 +274,9 @@ def callback(req:Request,code:str='',state:str=''):
     if not raw:fail(400,'Expired login flow; restart sign-in')
     f=json.loads(raw)
     try:
-        cfg=httpx.get(OIDC,timeout=10).raise_for_status().json()
-        validate_discovery_document(cfg,TENANT_ID,TENANT_DOMAIN)
+        cfg=oidc_config()
         tokens=httpx.post(cfg['token_endpoint'],data={'grant_type':'authorization_code','client_id':CLIENT,'client_secret':SECRET,'code':code,'redirect_uri':ORIGIN+'/v1/auth/callback','code_verifier':f['verifier']},timeout=15).raise_for_status().json()
-        t=tokens['id_token']; key=jwt.PyJWKClient(cfg['jwks_uri'],timeout=10).get_signing_key_from_jwt(t).key
+        t=tokens['id_token']; key=oidc_signing_key(cfg,t)
         claims=jwt.decode(t,key,algorithms=['RS256'],audience=CLIENT,issuer=cfg['issuer'],options={'require':['exp','iat','sub','iss','aud','nonce']})
         validate_claims(claims,TENANT_ID,CLIENT,f['nonce'],issuer=cfg['issuer'])
     except Exception as exc:
