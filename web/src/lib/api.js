@@ -83,3 +83,9 @@ export const profile = {
 export const priceAlerts = {
   submit: (values) => request("/v1/price-alerts", { method: "POST", body: values }),
 };
+
+export const billing = {
+  subscription: () => request("/v1/billing/subscription"),
+  checkout: (priceId) => request("/v1/billing/checkout", { method: "POST", body: { price_id: priceId } }),
+  portal: () => request("/v1/billing/portal", { method: "POST", body: {} }),
+};
