@@ -257,6 +257,21 @@ function Stat({ icon: Icon, label, value, note }) {
 }
 
 function Overview({ user, team, bids, go }) {
+  const [closing, setClosing] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    api.opportunities.list("", 0, 100)
+      .then((r) => {
+        if (!alive) return;
+        const soon = (r.items ?? [])
+          .filter((t) => t.deadline && daysTo(t.deadline) !== null && daysTo(t.deadline) >= 0)
+          .sort((a, b) => new Date(a.deadline) - new Date(b.deadline))
+          .slice(0, 5);
+        setClosing(soon);
+      })
+      .catch(() => { if (alive) setClosing([]); });
+    return () => { alive = false; };
+  }, []);
   const active = bids.filter((b) => ACTIVE.includes(b.status));
   const soon = bids
     .filter((b) => ACTIVE.includes(b.status) && b.deadline && daysTo(b.deadline) !== null && daysTo(b.deadline) >= 0)
@@ -319,6 +334,31 @@ function Overview({ user, team, bids, go }) {
           </ul>
         </Card>
       </div>
+
+
+      <Card aria-labelledby="closing-h">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="closing-h" className="text-2xl font-bold">Tenders closing soon</h2>
+          <button type="button" onClick={() => go("tenders")} className="text-link min-h-11 font-semibold text-ember-deep">Search all tenders</button>
+        </div>
+        {closing === null ? (
+          <p className="mt-4 rounded-md bg-card px-4 py-4 text-muted" role="status">Loading live tenders…</p>
+        ) : closing.length === 0 ? (
+          <p className="mt-4 rounded-md bg-card px-4 py-4 text-muted">No closing dates in the latest notices. Search tenders to find opportunities.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-line">
+            {closing.map((t) => (
+              <li key={t.ocid + t.release_id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{t.title}</p>
+                  <p className="truncate text-sm text-muted">{t.buyer || "Buyer not stated"} · closes {fmtDate(t.deadline)}</p>
+                </div>
+                <span className={`rounded-full px-3 py-1 text-sm font-semibold ${daysTo(t.deadline) <= 7 ? "bg-rose-soft text-rose-ink" : "bg-card text-ink"}`}>{dueText(t.deadline)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <Card aria-labelledby="start-h">
         <h2 id="start-h" className="text-2xl font-bold">Getting started</h2>
@@ -474,6 +514,83 @@ function Bids({ user, team, bids, reload }) {
         )}
       </Card>
     </div>
+  );
+}
+
+
+function TenderSearch({ bids, reload, go }) {
+  const [q, setQ] = useState("");
+  const [items, setItems] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const savedTitles = new Set(bids.map((b) => b.title.trim().toLowerCase()));
+
+  const search = useCallback(async (query) => {
+    setBusy(true); setError("");
+    try {
+      const r = await api.opportunities.list(query.trim(), 0, 25);
+      setItems(r.items ?? []);
+    } catch {
+      setError("We couldn’t load tenders just now. Please try again.");
+      setItems([]);
+    } finally { setBusy(false); }
+  }, []);
+
+  useEffect(() => { search(""); }, [search]);
+
+  async function saveAsBid(t) {
+    const key = t.ocid + t.release_id;
+    setSaving(key); setError(""); setNotice("");
+    try {
+      const deadline = t.deadline && !Number.isNaN(Date.parse(t.deadline)) ? new Date(t.deadline).toISOString() : "";
+      await api.bids.create({ title: (t.title || "Untitled tender").slice(0, 200), buyer: (t.buyer || "").slice(0, 200), deadline, status: "Considering", lead: "" });
+      setNotice(`"${t.title}" saved to your bids.`);
+      await reload();
+    } catch {
+      setError("We couldn’t save that tender as a bid. Please try again.");
+    } finally { setSaving(""); }
+  }
+
+  return (
+    <Card aria-labelledby="tenders-h">
+      <h2 id="tenders-h" className="text-2xl font-bold">Find a tender</h2>
+      <p className="mt-2 text-muted">Live UK notices from Find a Tender, synced daily into BidSmith. Save one as a bid to track it in your workspace.</p>
+      <form className="mt-5 flex flex-wrap gap-3" onSubmit={(e) => { e.preventDefault(); search(q); }}>
+        <label htmlFor="t-q" className="sr-only">Search tenders by keyword or buyer</label>
+        <input id="t-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Keyword or buyer, e.g. cleaning, NHS, council" className={fieldCls + " mt-0 min-w-64 flex-1"} />
+        <button type="submit" disabled={busy} className="inline-flex min-h-12 items-center justify-center rounded-md bg-sky px-6 font-semibold text-ink transition-colors hover:bg-sky-hover disabled:opacity-70">{busy ? "Searching…" : "Search"}</button>
+      </form>
+      {error && <p role="alert" className="mt-4 rounded-md bg-rose-soft px-4 py-3 font-medium text-rose-ink">{error}</p>}
+      <p role="status" className="mt-3 min-h-6 text-sm font-medium text-moss">{notice}{notice && <> <button type="button" onClick={() => go("bids")} className="text-link font-semibold text-ember-deep">View your bids</button></>}</p>
+      {busy && items === null ? (
+        <p className="mt-2 rounded-md bg-card px-4 py-4 text-muted" role="status">Loading tenders…</p>
+      ) : items && items.length === 0 ? (
+        <p className="mt-2 rounded-md bg-card px-4 py-4 text-muted">No tenders matched. Try a different keyword.</p>
+      ) : (
+        <ul className="mt-1 divide-y divide-line">
+          {(items ?? []).map((t) => {
+            const key = t.ocid + t.release_id;
+            const already = savedTitles.has((t.title || "").trim().toLowerCase());
+            return (
+              <li key={key} className="py-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold">{t.title}</p>
+                    <p className="text-sm text-muted">{t.buyer || "Buyer not stated"}{t.category ? ` · ${t.category}` : ""} · Published {fmtDate(t.published_at)}</p>
+                    <p className="text-sm text-muted">{t.deadline ? `Closes ${fmtDate(t.deadline)} · ${dueText(t.deadline)}` : "Closing date not stated"}</p>
+                  </div>
+                  <button type="button" disabled={already || saving === key} onClick={() => saveAsBid(t)} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md bg-ink px-4 text-sm font-semibold text-onink disabled:opacity-60">
+                    {already ? "Saved" : saving === key ? "Saving…" : "Save as bid"}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
   );
 }
 
@@ -711,6 +828,7 @@ function Settings({ user, onUser }) {
 const NAV = [
   ["overview", "Dashboard", LayoutDashboard],
   ["bids", "Bids", Briefcase],
+  ["tenders", "Find a tender", CalendarClock],
   ["evidence", "Evidence review", ShieldCheck],
   ["team", "Team", Users],
   ["settings", "Settings", Settings2],
@@ -721,6 +839,7 @@ function Dashboard({ user, onSignOut, onUser }) {
   const [team, setTeam] = useState([]);
   const [bids, setBids] = useState([]);
   const [loadError, setLoadError] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
     try {
@@ -733,13 +852,15 @@ function Dashboard({ user, onSignOut, onUser }) {
       setLoadError(false);
     } catch {
       setLoadError(true);
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => { reload(); }, [reload]);
 
   const first = (user.name || "there").split(" ")[0];
-  const titles = { overview: `Welcome, ${first}.`, bids: "Your bids", evidence: "Evidence review", team: "Your team", settings: "Settings" };
+  const titles = { overview: `Welcome, ${first}.`, bids: "Your bids", tenders: "Find a tender", evidence: "Evidence review", team: "Your team", settings: "Settings" };
 
   const item = ([id, label, Icon]) => (
     <button
@@ -785,9 +906,11 @@ function Dashboard({ user, onSignOut, onUser }) {
           <h1 key={tab} className="mt-2 text-4xl font-bold sm:text-5xl"><Words text={titles[tab]} /></h1>
         </header>
         <div className="px-4 py-6 sm:px-8 sm:py-8">
-          {loadError && <p role="alert" className="mb-6 rounded-md bg-rose-soft px-4 py-3 font-medium text-rose-ink">We couldn’t load your workspace just now. Please refresh the page.</p>}
+          {loading && <p role="status" className="mb-6 rounded-md bg-skywash px-4 py-3 font-medium text-ink">Loading your workspace…</p>}
+          {loadError && <p role="alert" className="mb-6 rounded-md bg-rose-soft px-4 py-3 font-medium text-rose-ink">We couldn’t load your workspace just now. <button type="button" onClick={reload} className="text-link font-semibold">Try again</button></p>}
           {tab === "overview" && <Overview user={user} team={team} bids={bids} go={setTab} />}
           {tab === "bids" && <Bids user={user} team={team} bids={bids} reload={reload} />}
+          {tab === "tenders" && <TenderSearch bids={bids} reload={reload} go={setTab} />}
           {tab === "evidence" && <EvidenceReview />}
           {tab === "team" && <Team user={user} team={team} reload={reload} />}
           {tab === "settings" && <Settings user={user} onUser={onUser} />}
@@ -848,6 +971,9 @@ export default function Workspace() {
       <section className="flex flex-col justify-center px-5 py-10 sm:px-10 lg:px-16">
         <div className="mx-auto w-full max-w-md">
           <Link to="/" className="text-link mb-8 inline-flex min-h-11 items-center gap-2 font-semibold text-ember-deep"><ArrowLeft width={18} height={18} /> Back to BidSmith.co.uk</Link>
+          {new URLSearchParams(window.location.search).get("auth_error") && (
+            <p role="alert" className="mb-5 rounded-md bg-rose-soft px-4 py-3 font-medium text-rose-ink">Sign-in didn’t complete. Please try again.</p>
+          )}
           <AuthPanel onDone={sync} />
         </div>
       </section>
