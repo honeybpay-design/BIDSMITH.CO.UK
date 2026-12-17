@@ -716,6 +716,95 @@ function Team({ user, team, reload }) {
 }
 
 
+
+function Billing() {
+  const [data, setData] = useState(null);
+  const [interval, setBillingInterval] = useState("monthly");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const params = new URLSearchParams(window.location.search);
+  const outcome = params.get("billing");
+
+  useEffect(() => {
+    let live = true;
+    api.billing.subscription()
+      .then((d) => { if (live) setData(d); })
+      .catch(() => { if (live) setError("We couldn\u2019t load your billing details. Please refresh."); });
+    return () => { live = false; };
+  }, []);
+
+  async function go(action, key) {
+    setBusy(key); setError("");
+    try {
+      const r = await action();
+      if (r?.url) { window.location.href = r.url; return; }
+      setError("The payment provider didn\u2019t return a link. Please try again.");
+    } catch (e) {
+      setError(e?.body?.detail || "Something went wrong. Please try again.");
+    } finally { setBusy(""); }
+  }
+
+  const sub = data?.subscription;
+  const money = (pence) => "\u00a3" + (pence / 100).toLocaleString("en-GB", { minimumFractionDigits: pence % 100 ? 2 : 0 });
+  return (
+    <section aria-labelledby="billing-h" className="rounded-xl border border-line bg-white p-6">
+      <h2 id="billing-h" className="text-2xl font-bold">Billing</h2>
+      {outcome === "success" && <p role="status" className="mt-3 rounded-md bg-skywash px-4 py-3 font-medium text-ink">Payment received. Your plan updates here once Stripe confirms it, usually within a minute.</p>}
+      {outcome === "cancelled" && <p role="status" className="mt-3 rounded-md bg-card px-4 py-3 font-medium text-ink">Checkout cancelled. Nothing was charged.</p>}
+      {error && <p role="alert" className="mt-3 rounded-md bg-rose-soft px-4 py-3 font-medium text-rose-ink">{error}</p>}
+      {!data && !error && <p className="mt-3 text-muted" role="status">Loading billing…</p>}
+      {data && (
+        <>
+          <p className="mt-3 leading-relaxed text-muted">
+            Current plan: <strong className="text-ink">{sub.plan_name}</strong>
+            {sub.status && sub.status !== "free" ? <> · {sub.status}{sub.cancel_at_period_end ? " \u00b7 cancels at period end" : ""}</> : null}
+            {sub.current_period_end ? <> \u00b7 renews {new Date(sub.current_period_end * 1000).toLocaleDateString("en-GB")}</> : null}
+          </p>
+          {!data.billing_configured && <p className="mt-3 rounded-md bg-card px-4 py-3 text-muted">Online billing is not switched on yet. Your current plan is unaffected.</p>}
+          <div className="mt-4 flex gap-2" role="group" aria-label="Billing interval">
+            {["monthly", "annual"].map((i) => (
+              <button key={i} type="button" onClick={() => setBillingInterval(i)} aria-pressed={interval === i}
+                className={`min-h-11 rounded-md px-4 text-sm font-semibold ${interval === i ? "bg-sky text-ink" : "border border-ink/40"}`}>
+                {i === "monthly" ? "Monthly" : "Annual"}
+              </button>
+            ))}
+          </div>
+          <ul className="mt-4 space-y-3">
+            {data.plans.map((plan) => {
+              const price = plan[interval] || plan.monthly;
+              const current = sub.plan_key === plan.key && (sub.interval === interval || plan.key === "practice-free");
+              return (
+                <li key={plan.key} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line p-4">
+                  <span>
+                    <span className="block font-semibold">{plan.name}</span>
+                    <span className="block text-sm text-muted">{price ? `${money(price.amount_pence)} / ${interval === "annual" && plan.annual ? "year" : "month"}` : "Monthly only"}</span>
+                  </span>
+                  {current ? (
+                    <span className="rounded-md bg-skywash px-3 py-2 text-sm font-semibold text-ink">Current plan</span>
+                  ) : price && (
+                    <button type="button" disabled={!data.billing_configured || busy === plan.key}
+                      onClick={() => go(() => api.billing.checkout(price.price_id), plan.key)}
+                      className="min-h-11 rounded-md bg-sky px-4 text-sm font-semibold text-ink hover:bg-sky-hover disabled:opacity-70">
+                      {busy === plan.key ? "Opening checkout\u2026" : `Choose ${plan.name}`}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {data.has_customer && (
+            <button type="button" disabled={busy === "portal"} onClick={() => go(() => api.billing.portal(), "portal")}
+              className="mt-4 min-h-11 rounded-md border border-ink/40 px-4 text-sm font-semibold hover:bg-card disabled:opacity-70">
+              {busy === "portal" ? "Opening\u2026" : "Manage billing"}
+            </button>
+          )}
+          <p className="mt-3 text-sm text-muted">Payments are processed by Stripe. BidSmith never sees or stores card numbers.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Settings({ user, onUser }) {
   const [p, setP] = useState({ name: user.name || "", organisation: user.organisation || "", job_title: user.job_title || "" });
   const [n, setN] = useState({
@@ -795,6 +884,7 @@ function Settings({ user, onUser }) {
       </section>
 
       <div className="space-y-8">
+        <Billing />
         <section aria-labelledby="notif-h" className="rounded-xl border border-line bg-white p-6">
           <h2 id="notif-h" className="flex items-center gap-3 text-2xl font-bold"><Bell width={26} height={26} className="text-ember-deep" /> Notification preferences</h2>
           <p className="mt-3 leading-relaxed text-muted">Choose what you would like to hear about. Your choices are saved to your account. BidSmith does not send notification emails yet, so nothing will arrive until that is switched on.</p>
