@@ -25,6 +25,8 @@ TENANT_ID=os.getenv('ENTRA_TENANT_ID','').strip().lower()
 TENANT_DOMAIN=os.getenv('ENTRA_TENANT_DOMAIN','').strip().lower()
 USER_FLOW=os.getenv('ENTRA_USER_FLOW','').strip()
 VAULT=os.getenv('KEY_VAULT_URL','').rstrip('/')
+STRIPE_KEY=os.getenv('STRIPE_SECRET_KEY','')
+STRIPE_WEBHOOK=os.getenv('STRIPE_WEBHOOK_SECRET','')
 COOKIE='bs_session'
 # No cloud SQLite fallback. Closed mode exposes only public sample data and health.
 engine=None
@@ -36,6 +38,17 @@ elif MODE in ('azure','catalog'):
     from azure.identity import ManagedIdentityCredential
     host=os.environ['PGHOST']; user=os.environ['PGUSER']; identity=os.environ['AZURE_CLIENT_ID']
     credential=ManagedIdentityCredential(client_id=identity)
+    def kv_secret(name):
+        kv_token=credential.get_token('https://vault.azure.net/.default').token
+        r=httpx.get(f'{VAULT}/secrets/{name}',params={'api-version':'7.4'},headers={'Authorization':f'Bearer {kv_token}'},timeout=15)
+        r.raise_for_status(); return r.json()['value']
+    if MODE=='azure' and VAULT and (not STRIPE_KEY or not STRIPE_WEBHOOK):
+        # Billing secrets are optional at startup: if absent, billing
+        # endpoints return 503 and the rest of the app still runs.
+        for _name,_attr in (('stripe-secret-key','STRIPE_KEY'),('stripe-webhook-secret','STRIPE_WEBHOOK')):
+            if not globals()[_attr]:
+                try: globals()[_attr]=kv_secret(_name)
+                except Exception: log.warning('key vault secret %s unavailable; billing endpoint disabled',_name)
     if MODE=='azure' and not SECRET and VAULT:
         # Container Apps Key Vault secret references cannot fetch from this
         # private vault; the app reads it at startup via the private endpoint
@@ -138,6 +151,7 @@ def actor(req,c):
     )).one_or_none()
     if not row: fail(401,'Sign in required')
     owner,user_id,tenant_id=row
+    req.state.user_id=user_id; req.state.tenant_id=tenant_id
     set_db_context(c,'bidsmith.actor',owner)
     set_db_context(c,'bidsmith.user_id',user_id or '')
     set_db_context(c,'bidsmith.tenant',tenant_id or '')
@@ -194,7 +208,7 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
 
 @app.middleware('http')
 async def protections(req:Request,call_next):
-    if req.url.path.startswith('/v1/') and req.method in ('POST','PATCH','DELETE','PUT') and req.headers.get('origin')!=ORIGIN:
+    if req.url.path.startswith('/v1/') and req.url.path!='/v1/billing/webhook' and req.method in ('POST','PATCH','DELETE','PUT') and req.headers.get('origin')!=ORIGIN:
         return JSONResponse({'detail':'Origin not permitted'},403)
     res=await call_next(req)
     res.headers['X-Robots-Tag']='noindex, nofollow';res.headers['X-Content-Type-Options']='nosniff';res.headers['Referrer-Policy']='no-referrer';res.headers['X-Frame-Options']='DENY'
@@ -375,6 +389,11 @@ from backend.document_workflow import install as install_document_workflow
 install_document_workflow(app,engine,actor,MODE)
 from backend.workspace_review import install as install_workspace_review
 install_workspace_review(app,engine,actor,MODE)
+from backend.billing import install as install_billing
+install_billing(app,{'tx':tx,'actor':actor,'records':records,'put':put,'save':save,'get':get,
+ 'audit_event':audit_event,'digest':digest,'now':now,'fail':fail,'rate_limit':rate_limit,
+ 'set_db_context':set_db_context,'origin':ORIGIN,
+ 'secret_key':lambda:STRIPE_KEY,'webhook_secret':lambda:STRIPE_WEBHOOK})
 @app.api_route('/v1/{rest:path}',methods=['GET','POST','PATCH','DELETE','PUT'])
 def unknown(rest:str):fail(404,'Not implemented in this foundation')
 DIST=Path(os.getenv('WEB_DIST',str(ROOT.parent/'web'/'dist')))
