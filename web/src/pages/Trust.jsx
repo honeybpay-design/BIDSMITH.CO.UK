@@ -102,6 +102,10 @@ export default function Trust() {
                 Email: <a href="mailto:info@bidsmith.co.uk" className="inline-flex min-h-11 items-center break-all font-semibold text-ink underline underline-offset-4">info@bidsmith.co.uk</a>
               </p>
               <p className="mt-1 text-muted">Please contact them with any security or data-protection question or concern.</p>
+              <p className="mt-3 leading-relaxed text-muted">
+                BidSmith is a product of <span className="font-semibold text-ink">Honey-B2024 Ltd</span> (Companies House
+                15744305; ICO registration ZC178845), registered office 3rd Floor, 86-90 Paul Street, London EC2A 4NE.
+              </p>
             </div>
           </div>
         </Container>

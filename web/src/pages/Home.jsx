@@ -114,7 +114,10 @@ export default function Home() {
               <ButtonLink to="/preview" variant="ghostDark" className="sm:min-h-12 sm:px-8">See the product preview</ButtonLink>
             </div>
             <p className="rise rise-4 mt-6 font-mono text-xs leading-relaxed text-white">
-              Core-workflow pilot planned for 2027 · AI assists, it never submits a bid for you
+              No credit card required · Sample data preview
+            </p>
+            <p className="rise rise-4 mt-3 font-mono text-xs leading-relaxed text-white">
+              Designed around the Procurement Act 2023 and PPN 017 (transparency of AI use) · AI assists, it never submits a bid for you
             </p>
           </div>
         </Container>

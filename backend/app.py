@@ -214,6 +214,10 @@ def sign_in(c,owner,profile,res,issuer=None,subject=None,organisation=''):
 
 @app.middleware('http')
 async def protections(req:Request,call_next):
+    host=(req.headers.get('x-forwarded-host') or req.headers.get('host') or '').split(',')[0].split(':')[0].strip().lower()
+    if req.method in ('GET','HEAD') and host in ('bidsmith.uk','www.bidsmith.uk','www.bidsmith.co.uk'):
+        target='https://bidsmith.co.uk'+req.url.path+(('?'+req.url.query) if req.url.query else '')
+        return RedirectResponse(target,301)
     if req.url.path.startswith('/v1/') and req.url.path!='/v1/billing/webhook' and req.method in ('POST','PATCH','DELETE','PUT') and req.headers.get('origin')!=ORIGIN:
         return JSONResponse({'detail':'Origin not permitted'},403)
     res=await call_next(req)

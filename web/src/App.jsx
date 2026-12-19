@@ -1,5 +1,5 @@
-import { lazy, Suspense } from "react";
-import { Routes, Route } from "react-router";
+import { lazy, Suspense, useEffect } from "react";
+import { Routes, Route, useLocation } from "react-router";
 import Layout from "./components/Layout.jsx";
 
 const Home = lazy(() => import("./pages/Home.jsx"));
@@ -30,6 +30,13 @@ function page(element) {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const url = `https://bidsmith.co.uk${pathname === "/" ? "/" : pathname.replace(/\/$/, "")}`;
+    let link = document.querySelector('link[rel="canonical"]');
+    if (!link) { link = document.createElement("link"); link.rel = "canonical"; document.head.appendChild(link); }
+    link.href = url;
+  }, [pathname]);
   return (
     <Routes>
       <Route element={<Layout />}>
