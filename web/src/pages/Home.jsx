@@ -13,6 +13,7 @@ import Ban from "icon:ban";
 import Check from "icon:check";
 import Clock from "icon:clock";
 import { Container, Eyebrow, ButtonLink, StatusPill, ImageBand, Faq, Words, BuildBackdrop } from "../components/ui.jsx";
+import { LOGO_DATA } from "../components/logoData.js";
 
 function EvidenceCard() {
   return (
@@ -162,8 +163,9 @@ export default function Home() {
         </Container>
       </section>
 
-      <section>
-        <Container className="py-16 sm:py-24">
+      <section className="relative overflow-hidden">
+        <img src={LOGO_DATA} alt="" aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 aspect-square w-[min(88vw,520px)] min-w-[320px] -translate-x-1/2 -translate-y-1/2 select-none rounded-full opacity-[0.14]" />
+        <Container className="relative z-10 py-16 sm:py-24">
           <Eyebrow num="02">Principles</Eyebrow>
           <h2 className="mt-4 max-w-3xl text-3xl font-bold sm:text-6xl">Fast drafting is easy. Defensible drafting is the hard part.</h2>
           <div className="mt-12 grid gap-x-12 gap-y-10 sm:grid-cols-2">
