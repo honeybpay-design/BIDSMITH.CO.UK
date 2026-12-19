@@ -21,14 +21,23 @@ export default function TrustFeatures() {
   const [reviewer, setReviewer] = useState("");
 
   const reload = useCallback(async () => {
-    try {
-      const [m, e, d, r, a, t] = await Promise.all([
-        api.trust.matrices(), api.trust.evidence(), api.trust.drafts(),
-        api.trust.reviews(), api.trust.alerts(), api.trust.auditTrail(),
-      ]);
-      setMatrices(m.items || []); setEvidence(e.items || []); setDrafts(d.items || []);
-      setReviews(r.items || []); setAlerts(a.items || []); setTrail(t.items || []);
-    } catch { setMsg("Could not load these tools just now. Try again."); }
+    // allSettled, not all: one failing endpoint (e.g. audit trail before
+    // migration 005) must not blank every other tool or hide records that
+    // were just created successfully.
+    const [m, e, d, r, a, t] = await Promise.allSettled([
+      api.trust.matrices(), api.trust.evidence(), api.trust.drafts(),
+      api.trust.reviews(), api.trust.alerts(), api.trust.auditTrail(),
+    ]);
+    const items = (x) => (x.status === "fulfilled" ? x.value.items || [] : null);
+    if (items(m)) setMatrices(items(m));
+    if (items(e)) setEvidence(items(e));
+    if (items(d)) setDrafts(items(d));
+    if (items(r)) setReviews(items(r));
+    if (items(a)) setAlerts(items(a));
+    if (items(t)) setTrail(items(t));
+    if ([m, e, d, r, a, t].some((x) => x.status === "rejected")) {
+      setMsg("Some tools could not load just now. The rest are up to date; try again in a moment.");
+    }
   }, []);
   useEffect(() => { reload(); }, [reload]);
 

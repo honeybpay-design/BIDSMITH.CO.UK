@@ -25,8 +25,8 @@ TENANT_ID=os.getenv('ENTRA_TENANT_ID','').strip().lower()
 TENANT_DOMAIN=os.getenv('ENTRA_TENANT_DOMAIN','').strip().lower()
 USER_FLOW=os.getenv('ENTRA_USER_FLOW','').strip()
 VAULT=os.getenv('KEY_VAULT_URL','').rstrip('/')
-STRIPE_KEY=os.getenv('STRIPE_SECRET_KEY','')
-STRIPE_WEBHOOK=os.getenv('STRIPE_WEBHOOK_SECRET','')
+STRIPE_KEY=os.getenv('STRIPE_SECRET_KEY','').strip()
+STRIPE_WEBHOOK=os.getenv('STRIPE_WEBHOOK_SECRET','').strip()
 COOKIE='bs_session'
 # No cloud SQLite fallback. Closed mode exposes only public sample data and health.
 engine=None
@@ -47,8 +47,14 @@ elif MODE in ('azure','catalog'):
         # endpoints return 503 and the rest of the app still runs.
         for _name,_attr in (('stripe-secret-key','STRIPE_KEY'),('stripe-webhook-secret','STRIPE_WEBHOOK')):
             if not globals()[_attr]:
-                try: globals()[_attr]=kv_secret(_name)
+                try: globals()[_attr]=kv_secret(_name).strip()
                 except Exception: log.warning('key vault secret %s unavailable; billing endpoint disabled',_name)
+    if MODE=='azure' and not STRIPE_KEY:
+        # Billing stays disabled (503 'Billing is not configured yet') until
+        # a Stripe secret key is supplied either as the STRIPE_SECRET_KEY
+        # env var or as Key Vault secret 'stripe-secret-key' (plus
+        # 'stripe-webhook-secret' / STRIPE_WEBHOOK_SECRET for webhooks).
+        log.warning('stripe secret key not configured (env STRIPE_SECRET_KEY or key vault stripe-secret-key); billing disabled')
     if MODE=='azure' and not SECRET and VAULT:
         # Container Apps Key Vault secret references cannot fetch from this
         # private vault; the app reads it at startup via the private endpoint
@@ -416,7 +422,21 @@ from backend.workspace_review import install as install_workspace_review
 install_workspace_review(app,engine,actor,MODE)
 from backend.trust_features import install as install_trust_features
 def audit_list(c,owner):
-    rows=c.execute(select(audit.c.action,audit.c.target,audit.c.created).where(audit.c.owner==owner)).all()
+    # Migration 004 granted INSERT only on bs_audit; SELECT needs migration
+    # 005 (bs_audit_select_self + GRANT SELECT). Until that is applied this
+    # read is permission-denied in production. Degrade to an empty trail
+    # inside a savepoint instead of failing the whole request: a denied
+    # SELECT aborts the PostgreSQL transaction, which also broke
+    # /v1/export-all (its audit_event insert ran in the same transaction)
+    # and, via Promise.all, blanked every compliance tool in the UI.
+    try:
+        with c.begin_nested():
+            rows=c.execute(select(audit.c.action,audit.c.target,audit.c.created)
+                           .where(audit.c.owner==owner)
+                           .order_by(audit.c.created).limit(500)).all()
+    except Exception:
+        log.warning('audit trail read unavailable; apply migration 005_audit_select')
+        return []
     return [{'action':a,'target':tg,'created':cr} for a,tg,cr in rows]
 install_trust_features(app,{'tx':tx,'actor':actor,'put':put,'save':save,'get':get,'list_for':list_for,
  'audit_event':audit_event,'audit_list':audit_list,'now':now,'fail':fail})

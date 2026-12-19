@@ -83,6 +83,22 @@ def main():
         elif previous[0] != checksum:
             raise RuntimeError("Migration checksum mismatch; stopped without changing the schema")
 
+        # Migration 005: audit-trail read-back (bs_audit SELECT policy+grant).
+        # Without it /v1/audit-trail and /v1/export-all are permission-denied.
+        body005 = (ROOT / "database" / "migrations" / "005_audit_select.sql").read_text(encoding="utf-8")
+        checksum005 = hashlib.sha256(body005.encode("utf-8")).hexdigest()
+        previous005 = conn.execute(
+            "SELECT sha256 FROM bidsmith_meta.migrations WHERE version='005_audit_select'"
+        ).fetchone()
+        if previous005 is None:
+            conn.execute(body005, prepare=False)
+            conn.execute(
+                "INSERT INTO bidsmith_meta.migrations(version,sha256) VALUES ('005_audit_select',%s)",
+                (checksum005,),
+            )
+        elif previous005[0] != checksum005:
+            raise RuntimeError("Migration 005 checksum mismatch; stopped without changing the schema")
+
         for name in ("bs_records", "bs_sessions", "bs_flows", "bs_audit"):
             row = conn.execute(
                 "SELECT c.relrowsecurity,c.relforcerowsecurity "
@@ -103,6 +119,7 @@ def main():
             "bs_sessions_delete_presented",
             "bs_flows_select_presented", "bs_flows_insert_presented",
             "bs_flows_delete_presented", "bs_audit_insert_self",
+            "bs_audit_select_self",
         }
         policies = {
             row[0] for row in conn.execute(
@@ -139,13 +156,14 @@ def main():
             "has_table_privilege('id-bidsmith-api','public.bs_records','INSERT'),"
             "has_table_privilege('id-bidsmith-api','public.bs_sessions','DELETE'),"
             "has_table_privilege('id-bidsmith-api','public.bs_flows','DELETE'),"
-            "has_table_privilege('id-bidsmith-api','public.bs_audit','INSERT')"
+            "has_table_privilege('id-bidsmith-api','public.bs_audit','INSERT'),"
+            "has_table_privilege('id-bidsmith-api','public.bs_audit','SELECT')"
         ).fetchone()
-        if grants != (True, True, True, True, True):
+        if grants != (True, True, True, True, True, True):
             raise RuntimeError("Stage08 API database grants are incomplete")
 
     del token
-    print("STAGE08_DB_MIGRATION_PASS version=004_entra_identity rls=FORCED")
+    print("STAGE08_DB_MIGRATION_PASS version=004_entra_identity+005_audit_select rls=FORCED")
     print("Migration installs policies only; customer organisation and Owner membership are created after a verified sign-up.")
 
 
