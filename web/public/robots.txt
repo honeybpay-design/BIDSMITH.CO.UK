@@ -1,2 +1,7 @@
 User-agent: *
-Disallow: /
+Allow: /
+Disallow: /workspace
+Disallow: /v1/
+Disallow: /health
+
+Sitemap: https://bidsmith.co.uk/sitemap.xml

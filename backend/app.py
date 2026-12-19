@@ -221,7 +221,7 @@ async def protections(req:Request,call_next):
     if req.url.path.startswith('/v1/') and req.url.path!='/v1/billing/webhook' and req.method in ('POST','PATCH','DELETE','PUT') and req.headers.get('origin')!=ORIGIN:
         return JSONResponse({'detail':'Origin not permitted'},403)
     res=await call_next(req)
-    res.headers['X-Robots-Tag']='noindex, nofollow';res.headers['X-Content-Type-Options']='nosniff';res.headers['Referrer-Policy']='no-referrer';res.headers['X-Frame-Options']='DENY'
+    res.headers['X-Content-Type-Options']='nosniff';res.headers['Referrer-Policy']='no-referrer';res.headers['X-Frame-Options']='DENY'
     if req.url.path.startswith('/v1/') or req.url.path.startswith('/health'):res.headers['Cache-Control']='no-store'
     return res
 @app.get('/health/live')
