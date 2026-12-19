@@ -1,3 +1,4 @@
+import { LOGO_DATA } from "./logoData.js";
 import { Link } from "react-router";
 
 export function Container({ className = "", children }) {
@@ -98,32 +99,7 @@ export function StatusPill({ status }) {
 }
 
 export function Logo({ dark = false, className = "h-10 sm:h-12" }) {
-  const src = dark ? "/static/bidsmith-logo-dark.png" : "/static/bidsmith-logo-light.png";
-  return (
-    <svg
-      role="img"
-      viewBox="0 0 840 229"
-      style={{ aspectRatio: "840 / 229" }}
-      className={`block w-auto max-w-full ${className}`}
-    >
-      <title>BidSmith.co.uk</title>
-      <svg x="0" y="0" width="214" height="229" viewBox="0 0 214 229">
-        <image href={src} x="0" y="0" width="900" height={dark ? "227" : "229"} />
-      </svg>
-      <text
-        x="232"
-        y="182"
-        fontSize="104"
-        fontWeight="700"
-        textLength="600"
-        lengthAdjust="spacingAndGlyphs"
-        style={{ fontFamily: "var(--font-display)" }}
-      >
-        <tspan fill={dark ? "#ffffff" : "#0b1f3a"}>BidSmith</tspan>
-        <tspan fill={dark ? "#38bdf8" : "#0284a8"}>.co.uk</tspan>
-      </text>
-    </svg>
-  );
+  return <img src={LOGO_DATA} alt="BidSmith.co.uk" className={`block w-auto max-w-full rounded-full ${className}`} />;
 }
 
 export function Words({ text, start = 0, step = 0.07 }) {
@@ -171,14 +147,14 @@ export function BuildBackdrop() {
       >
         <defs>
           <pattern id="floors" width="10" height="16" patternUnits="userSpaceOnUse">
-            <path d="M0 15.5H10" stroke="#38BDF8" strokeOpacity=".55" strokeWidth="1" />
-            <path d="M3 4h4v6H3z" fill="#38BDF8" fillOpacity=".25" />
+            <path d="M0 15.5H10" stroke="#84CC16" strokeOpacity=".55" strokeWidth="1" />
+            <path d="M3 4h4v6H3z" fill="#84CC16" fillOpacity=".25" />
           </pattern>
         </defs>
-        <path d="M10 410H530" stroke="#38BDF8" strokeWidth="2" />
+        <path d="M10 410H530" stroke="#84CC16" strokeWidth="2" />
         {blocks.map(([x, y, w, h, d]) => (
           <g key={x}>
-            <rect className="build" style={{ animationDelay: `${d * 0.35}s` }} x={x} y={y} width={w} height={h} fill="url(#floors)" stroke="#38BDF8" strokeWidth="2" />
+            <rect className="build" style={{ animationDelay: `${d * 0.35}s` }} x={x} y={y} width={w} height={h} fill="url(#floors)" stroke="#84CC16" strokeWidth="2" />
           </g>
         ))}
         {floors.slice(0, 1).map((f) => (
