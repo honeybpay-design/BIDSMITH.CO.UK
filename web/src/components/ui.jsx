@@ -147,14 +147,14 @@ export function BuildBackdrop() {
       >
         <defs>
           <pattern id="floors" width="10" height="16" patternUnits="userSpaceOnUse">
-            <path d="M0 15.5H10" stroke="#A6CE39" strokeOpacity=".55" strokeWidth="1" />
-            <path d="M3 4h4v6H3z" fill="#A6CE39" fillOpacity=".25" />
+            <path d="M0 15.5H10" stroke="#8DC63F" strokeOpacity=".55" strokeWidth="1" />
+            <path d="M3 4h4v6H3z" fill="#8DC63F" fillOpacity=".25" />
           </pattern>
         </defs>
-        <path d="M10 410H530" stroke="#A6CE39" strokeWidth="2" />
+        <path d="M10 410H530" stroke="#8DC63F" strokeWidth="2" />
         {blocks.map(([x, y, w, h, d]) => (
           <g key={x}>
-            <rect className="build" style={{ animationDelay: `${d * 0.35}s` }} x={x} y={y} width={w} height={h} fill="url(#floors)" stroke="#A6CE39" strokeWidth="2" />
+            <rect className="build" style={{ animationDelay: `${d * 0.35}s` }} x={x} y={y} width={w} height={h} fill="url(#floors)" stroke="#8DC63F" strokeWidth="2" />
           </g>
         ))}
         {floors.slice(0, 1).map((f) => (
