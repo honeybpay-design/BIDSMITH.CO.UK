@@ -1,36 +1,53 @@
 import { useState } from "react";
 import * as api from "../lib/api.js";
-import { Container, Eyebrow, PageHero, ButtonLink } from "../components/ui.jsx";
+import { Container, Eyebrow, PageHero } from "../components/ui.jsx";
 import { Link } from "react-router";
 import Check from "icon:check";
 
+// Prices and Stripe price IDs mirror backend/billing.py PLANS (amounts in GBP).
+// Annual billing saves 40% on Practice and Studio. NOTE: the backend Firm
+// annual amount is 1079280p (£10,792.80), not £10,728 (exactly 40% off
+// £1,490 x 12) — the amount displayed here matches the backend/Stripe price
+// that checkout will charge. Flagged for the owner to confirm or correct.
 const plans = [
   {
-    name: "Paid pilot",
-    who: "One organisation, with a named bid lead and reviewer, trying the workflow on agreed live bids.",
-    points: ["Assisted setup", "A capped number of agreed live bids", "Evidence vault and cited drafting, once available", "Review, approval and export"],
+    key: "practice",
+    name: "Practice",
+    who: "One organisation, with a named bid lead and reviewer, running the workflow on live bids.",
+    monthly: { price_id: "price_1TYTNCEh7wWCG5NnDcoX3gFZ", amount: 199 },
+    annual: { price_id: "price_1Tn6xcEh7wWCG5Nn0UdZsZab", amount: 1432.8 },
+    points: ["Assisted setup", "Evidence vault and cited drafting", "Review, approval and export", "Compliance tracker alerts"],
   },
   {
-    name: "Team",
+    key: "studio",
+    name: "Studio",
     who: "Bid teams with a review workflow.",
     featured: true,
-    points: ["Review workflow with named reviewers", "Evidence reuse across bids", "Larger usage allowances", "Compliance tracker alerts"],
+    monthly: { price_id: "price_1TYTN7Eh7wWCG5NnLTsbDqkc", amount: 499 },
+    annual: { price_id: "price_1Tn71iEh7wWCG5NnqRu8EtWr", amount: 3592.8 },
+    points: ["Everything in Practice", "Review workflow with named reviewers", "Evidence reuse across bids", "Larger usage allowances"],
   },
   {
-    name: "Enterprise",
+    key: "firm",
+    name: "Firm",
     who: "Larger organisations with specific needs.",
-    points: ["Custom retention periods", "Single sign-on, where required", "Isolation options", "Advanced support"],
+    monthly: { price_id: "price_1TYTN0Eh7wWCG5NnHYJqXwI3", amount: 1490 },
+    annual: { price_id: "price_1Tn72tEh7wWCG5NnMUIsNqct", amount: 10792.8 },
+    points: ["Everything in Studio", "Custom retention periods", "Single sign-on, where required", "Isolation options and advanced support"],
   },
 ];
 
 const faqs = [
-  ["When will plans and prices be confirmed?", "Prices and allowances have not been decided or announced yet. They will be shown on this page once confirmed. Join early access if you would like to hear first. There is nothing to buy yet, so nothing is charged."],
-  ["What do usage limits cover?", "Plans are expected to set limits on things like seats, active bids, document pages that need text recognition (OCR), and AI usage. The exact limits have not been decided and will be published with the plans."],
-  ["Will prices include VAT?", "When prices are announced, this page will state clearly whether VAT is included."],
-  ["Can I export my data?", "Self-service data export is planned for the 2027 pilot, and is not available yet. Until then you can ask us to provide or delete your information. How long data is kept, and what happens after a trial or cancellation, will be set out before any plan is sold."],
-  ["Are there any success fees or card details held?", "No. No fee is tied to tenders won, and BidSmith does not store card numbers. Payments, once offered, are planned to go through a hosted payment provider."],
-  ["Is Enterprise available now?", "Not yet. No plan can be bought yet, Enterprise included. If you have specific needs such as custom retention or single sign-on, tell us in the early-access form and we will get in touch."],
+  ["How do I buy a plan?", "Choose monthly or annual billing above and select Buy. If you are not signed in yet, we will take you through sign-up first. Payment itself happens on our hosted checkout page, and your plan starts once checkout completes."],
+  ["What do usage limits cover?", "Plans set limits on things like seats, active bids, document pages that need text recognition (OCR), and AI usage. Your current plan and allowances are shown in your workspace once you subscribe."],
+  ["Will prices include VAT?", "The checkout page shows the full amount payable, including any VAT or tax that applies, before you confirm payment."],
+  ["Can I change or cancel my plan?", "Yes. After subscribing you can manage your subscription, including cancellation, from the billing portal in your workspace. Annual plans are billed once a year; monthly plans once a month."],
+  ["Are there any success fees or card details held?", "No. No fee is tied to tenders won, and BidSmith does not store card numbers. Payments go through a hosted payment provider."],
+  ["Is Firm available now?", "Yes — Firm can be bought above like the other plans. If you have specific needs such as custom retention or single sign-on, tell us in the early-access form and we will get in touch before you commit."],
 ];
+
+const gbp = (n) =>
+  n.toLocaleString("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: Number.isInteger(n) ? 0 : 2 });
 
 function Points({ p, tick }) {
   return (
@@ -45,26 +62,58 @@ function Points({ p, tick }) {
   );
 }
 
-function LightPlan({ p }) {
+function Price({ p, interval, className, mutedClassName }) {
+  const price = p[interval];
+  return (
+    <p className={"mt-6 font-display text-3xl " + className}>
+      {gbp(price.amount)}
+      <span className={"text-base " + mutedClassName}> /{interval === "annual" ? "year" : "month"}</span>
+      {interval === "annual" && (
+        <span className={"mt-1 block font-sans text-sm " + mutedClassName}>
+          Billed annually — equivalent to {gbp(price.amount / 12)}/month
+        </span>
+      )}
+    </p>
+  );
+}
+
+function BuyButton({ p, interval, busy, onBuy, className }) {
+  const isBusy = busy === p.key;
+  return (
+    <button
+      type="button"
+      disabled={busy !== null}
+      onClick={() => onBuy(p)}
+      className={
+        "mt-8 inline-flex min-h-12 w-full items-center justify-center rounded-md px-6 py-3 text-base font-semibold transition-colors disabled:opacity-70 " +
+        className
+      }
+    >
+      {isBusy ? "Opening checkout…" : `Buy ${p.name} ${interval === "annual" ? "annually" : "monthly"}`}
+    </button>
+  );
+}
+
+function LightPlan({ p, interval, busy, onBuy }) {
   return (
     <div className="flex h-full flex-col rounded-xl border border-line bg-card p-7">
       <h2 className="text-3xl font-bold">{p.name}</h2>
       <p className="mt-2 text-muted">{p.who}</p>
-      <p className="mt-6 font-display text-2xl text-ember-deep">Pricing to be announced</p>
+      <Price p={p} interval={interval} className="text-ember-deep" mutedClassName="text-muted" />
       <Points p={p} tick="text-moss" />
-      <ButtonLink to="/early-access" variant="dark" className="mt-8">Join early access</ButtonLink>
+      <BuyButton p={p} interval={interval} busy={busy} onBuy={onBuy} className="bg-ink text-white hover:bg-ink/85" />
     </div>
   );
 }
 
-function DarkPlan({ p }) {
+function DarkPlan({ p, interval, busy, onBuy }) {
   return (
     <div className="on-dark flex h-full flex-col rounded-xl border border-ink bg-ink p-7 text-onink">
       <h2 className="text-3xl font-bold">{p.name}</h2>
       <p className="mt-2 text-onink-muted">{p.who}</p>
-      <p className="mt-6 font-display text-2xl text-ember-soft">Pricing to be announced</p>
+      <Price p={p} interval={interval} className="text-ember-soft" mutedClassName="text-onink-muted" />
       <Points p={p} tick="text-ember-soft" />
-      <ButtonLink to="/early-access" variant="light" className="mt-8">Join early access</ButtonLink>
+      <BuyButton p={p} interval={interval} busy={busy} onBuy={onBuy} className="bg-white text-ink hover:bg-white/85" />
     </div>
   );
 }
@@ -98,15 +147,15 @@ function NotifyMe() {
     <section aria-labelledby="notify-h" className="border-t border-line">
       <Container className="grid gap-10 py-16 sm:py-20 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
         <div>
-          <Eyebrow>Pricing to be announced</Eyebrow>
-          <h2 id="notify-h" className="mt-4 text-3xl font-bold sm:text-5xl">Tell me when prices are announced</h2>
-          <p className="mt-4 max-w-xl leading-relaxed text-muted">Leave your name and email and we will let you know once plans and prices are confirmed. We will only use your details for that, and nothing is charged.</p>
+          <Eyebrow>Not ready yet?</Eyebrow>
+          <h2 id="notify-h" className="mt-4 text-3xl font-bold sm:text-5xl">Hear about plan changes</h2>
+          <p className="mt-4 max-w-xl leading-relaxed text-muted">Plans are available to buy above. If now is not the right time, leave your name and email and we will let you know about future plan or price changes. We will only use your details for that.</p>
         </div>
         <div className="rounded-xl border border-ink/80 bg-card p-6 shadow-[0_18px_45px_-18px_rgba(10,10,10,0.35)] sm:p-8">
           {state === "done" ? (
             <div role="status">
               <h3 className="text-2xl font-bold">Thank you, we’ve saved your details.</h3>
-              <p className="mt-2 leading-relaxed text-muted">We will get in touch when pricing is announced.</p>
+              <p className="mt-2 leading-relaxed text-muted">We will get in touch about future plan or price changes.</p>
             </div>
           ) : (
             <form onSubmit={submit} noValidate className="space-y-5">
@@ -133,20 +182,77 @@ function NotifyMe() {
 }
 
 export default function Pricing() {
+  const [interval, setInterval] = useState("monthly");
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState("");
+
+  async function buy(p) {
+    setError("");
+    setBusy(p.key);
+    try {
+      const res = await api.billing.checkout(p[interval].price_id);
+      if (res?.url) {
+        window.location.href = res.url;
+        return;
+      }
+      setError("Checkout did not return a payment link. Please try again.");
+    } catch (e) {
+      if (e?.status === 401 || e?.status === 403) {
+        // Not signed in yet: sign up first, then come back and choose a plan.
+        api.auth.startSignUp();
+        return;
+      }
+      const detail = typeof e?.body?.detail === "string" ? e.body.detail : "";
+      setError(detail || "We couldn’t open checkout. Please try again.");
+    }
+    setBusy(null);
+  }
+
+  const toggleBtn = (value) =>
+    "min-h-11 rounded-md px-5 py-2.5 text-base font-semibold transition-colors " +
+    (interval === value ? "bg-ink text-white" : "text-ink hover:bg-ink/10");
+
   return (
     <>
-      <PageHero image="/static/stock_london-tower-bridge-19e140-3.jpg" alt="A red double-decker bus crossing Tower Bridge" eyebrow="Plans" title="Three plans. Prices to be announced.">
-        <p>We’re still sizing allowances with real bid teams. Join early access to see plans first and help set them.</p>
+      <PageHero image="/static/stock_london-tower-bridge-19e140-3.jpg" alt="A red double-decker bus crossing Tower Bridge" eyebrow="Plans" title="Three plans. Monthly or annual.">
+        <p>Practice £199/month, Studio £499/month, Firm £1,490/month — or save up to 40% billed annually. Choose a plan below to buy; if you are not signed in yet, we will take you through sign-up first.</p>
       </PageHero>
 
       <section>
         <Container className="py-16 sm:py-24">
+          <div className="mb-10 flex flex-wrap items-center gap-4">
+            <div role="group" aria-label="Billing period" className="inline-flex rounded-lg border border-line bg-card p-1">
+              <button type="button" aria-pressed={interval === "monthly"} onClick={() => setInterval("monthly")} className={toggleBtn("monthly")}>
+                Monthly
+              </button>
+              <button type="button" aria-pressed={interval === "annual"} onClick={() => setInterval("annual")} className={toggleBtn("annual")}>
+                Annual — save up to 40%
+              </button>
+            </div>
+            <p className="text-muted">Payment is taken on our hosted checkout page. BidSmith does not store card numbers.</p>
+          </div>
+
+          {error && (
+            <p role="alert" className="mb-8 rounded-md bg-rose-soft px-4 py-3 font-medium text-rose-ink">
+              {error}
+            </p>
+          )}
+
           <ul className="grid gap-6 lg:grid-cols-3">
             {plans.map((p) => (
-              <li key={p.name}>{p.featured ? <DarkPlan p={p} /> : <LightPlan p={p} />}</li>
+              <li key={p.key}>
+                {p.featured ? (
+                  <DarkPlan p={p} interval={interval} busy={busy} onBuy={buy} />
+                ) : (
+                  <LightPlan p={p} interval={interval} busy={busy} onBuy={buy} />
+                )}
+              </li>
             ))}
           </ul>
-          <p className="mt-8 max-w-3xl leading-relaxed text-muted">What each plan includes is provisional and may change before plans are announced. Features described as planned on the <Link to="/trust" className="text-link font-semibold text-ember-deep">Trust &amp; security</Link> page are not available yet.</p>
+          <p className="mt-8 max-w-3xl leading-relaxed text-muted">
+            Annual plans are billed once a year and monthly plans once a month; the checkout page shows the full amount payable, including any VAT or tax that applies, before you confirm. After subscribing you can manage or cancel your subscription from the billing portal in your workspace. See the{" "}
+            <Link to="/trust" className="text-link font-semibold text-ember-deep">Trust &amp; security</Link> page for how your data is handled.
+          </p>
         </Container>
       </section>
 
