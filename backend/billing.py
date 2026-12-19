@@ -24,9 +24,16 @@ PLANS = [
     {'key': 'practice-free', 'name': 'Practice', 'monthly': ('price_1TYR9xEh7wWCG5Nn5cX8z4Tj', 0), 'annual': None},
     {'key': 'practice', 'name': 'Bidsmith Practice', 'monthly': ('price_1TYTNCEh7wWCG5NnDcoX3gFZ', 19900), 'annual': ('price_1Tn6xcEh7wWCG5Nn0UdZsZab', 143280)},
     {'key': 'studio', 'name': 'Bidsmith Studio', 'monthly': ('price_1TYTN7Eh7wWCG5NnLTsbDqkc', 49900), 'annual': ('price_1Tn71iEh7wWCG5NnqRu8EtWr', 359280)},
-    {'key': 'firm', 'name': 'Bidsmith Firm', 'monthly': ('price_1TYTN0Eh7wWCG5NnHYJqXwI3', 149000), 'annual': ('price_1Tn72tEh7wWCG5NnMUIsNqct', 1079280)},
+    # Firm annual owner price is GBP 10,728 (40% off). The existing Stripe
+    # price is GBP 10,792.80, so annual checkout is disabled (annual=None)
+    # until a GBP 10,728 price is created in the Bidsmith Stripe account and
+    # its ID is put here and in Pricing.jsx. Never charge the old amount.
+    {'key': 'firm', 'name': 'Bidsmith Firm', 'monthly': ('price_1TYTN0Eh7wWCG5NnHYJqXwI3', 149000), 'annual': None},
 ]
-PRICE_PLAN = {}
+# Legacy price kept only so webhooks for any existing subscription on the
+# old Firm annual price still map to the plan; it is not in the allowlist.
+LEGACY_PRICE_PLAN = {'price_1Tn72tEh7wWCG5NnMUIsNqct': ('firm', 'Bidsmith Firm', 'annual', 1079280)}
+PRICE_PLAN = dict(LEGACY_PRICE_PLAN)
 for _p in PLANS:
     for _interval in ('monthly', 'annual'):
         if _p[_interval]:
@@ -37,7 +44,7 @@ def price_allowlist():
     raw = os.getenv('STRIPE_PRICE_ALLOWLIST', '').strip()
     if raw:
         return {x.strip() for x in raw.split(',') if x.strip()}
-    return set(PRICE_PLAN)
+    return {v[0] for p in PLANS for v in (p['monthly'], p['annual']) if v}
 
 
 def plans_payload():

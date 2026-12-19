@@ -9,7 +9,6 @@ import "./index.css";
 createRoot(document.getElementById("root")).render(
   <StrictMode>
     <BrowserRouter>
-      <div role="note" style={{background:"#fef3c7",color:"#713f12",padding:"10px 16px",textAlign:"center",fontSize:"14px"}}>Engineering preview — not a live procurement service. Do not enter confidential or personal information. Sign-in and public forms are disabled on Azure until pilot configuration is complete.</div>
       <App />
     </BrowserRouter>
   </StrictMode>,

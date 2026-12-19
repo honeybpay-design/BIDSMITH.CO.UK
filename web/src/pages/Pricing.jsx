@@ -5,10 +5,10 @@ import { Link } from "react-router";
 import Check from "icon:check";
 
 // Prices and Stripe price IDs mirror backend/billing.py PLANS (amounts in GBP).
-// Annual billing saves 40% on Practice and Studio. NOTE: the backend Firm
-// annual amount is 1079280p (£10,792.80), not £10,728 (exactly 40% off
-// £1,490 x 12) — the amount displayed here matches the backend/Stripe price
-// that checkout will charge. Flagged for the owner to confirm or correct.
+// Annual billing saves 40%. Firm annual owner price is £10,728; the old
+// Stripe price was £10,792.80, so Firm annual checkout is disabled
+// (price_id null) until a £10,728 Stripe price is created. Do not re-enable
+// with the old price ID.
 const plans = [
   {
     key: "practice",
@@ -32,7 +32,7 @@ const plans = [
     name: "Firm",
     who: "Larger organisations with specific needs.",
     monthly: { price_id: "price_1TYTN0Eh7wWCG5NnHYJqXwI3", amount: 1490 },
-    annual: { price_id: "price_1Tn72tEh7wWCG5NnMUIsNqct", amount: 10792.8 },
+    annual: { price_id: null, amount: 10728 },
     points: ["Everything in Studio", "Custom retention periods", "Single sign-on, where required", "Isolation options and advanced support"],
   },
 ];
@@ -79,17 +79,18 @@ function Price({ p, interval, className, mutedClassName }) {
 
 function BuyButton({ p, interval, busy, onBuy, className }) {
   const isBusy = busy === p.key;
+  const unavailable = !p[interval].price_id;
   return (
     <button
       type="button"
-      disabled={busy !== null}
+      disabled={busy !== null || unavailable}
       onClick={() => onBuy(p)}
       className={
         "mt-8 inline-flex min-h-12 w-full items-center justify-center rounded-md px-6 py-3 text-base font-semibold transition-colors disabled:opacity-70 " +
         className
       }
     >
-      {isBusy ? "Opening checkout…" : `Buy ${p.name} ${interval === "annual" ? "annually" : "monthly"}`}
+      {unavailable ? `${p.name} annual — contact us to buy` : isBusy ? "Opening checkout…" : `Buy ${p.name} ${interval === "annual" ? "annually" : "monthly"}`}
     </button>
   );
 }

@@ -395,16 +395,21 @@ class Enquiry(Model):
     name:str=Field(min_length=1,max_length=100);email:str=Field(max_length=254);organisation:str=Field('',max_length=200);role:str=Field('',max_length=100);org_size:str=Field('',max_length=100);bids_per_year:str=Field('',max_length=100);message:str=Field('',max_length=2000)
 class Alert(Model):
     name:str=Field(min_length=1,max_length=100);email:str=Field(max_length=254)
-# No public data collection until rate limiting, retention and privacy controls are reviewed.
-def form(kind,data):
-    if MODE!='local':fail(503,'Public forms are disabled during pilot setup')
+# Public forms: rate-limited, origin-checked by middleware, stored owner-scoped
+# under a dedicated public-forms owner so RLS self-policies are satisfied.
+def form(req,kind,data):
+    if MODE not in ('local','azure'):fail(503,'Public forms are not enabled')
+    rate_limit(req,'public-form',10)
     d=data.model_dump();validate_fields(d)
-    with tx() as c:put(c,'synthetic-public',kind,d)
-    return {'accepted':True,'sandbox':True}
+    owner='synthetic-public' if MODE=='local' else 'public-forms'
+    with tx() as c:
+        set_db_context(c,'bidsmith.actor',owner)
+        put(c,owner,kind,{**d,'created':now()})
+    return {'accepted':True,'sandbox':MODE=='local'}
 @app.post('/v1/early-access',status_code=201)
-def enquiry(data:Enquiry):return form('enquiry',data)
+def enquiry(req:Request,data:Enquiry):return form(req,'enquiry',data)
 @app.post('/v1/price-alerts',status_code=201)
-def alert(data:Alert):return form('alert',data)
+def alert(req:Request,data:Alert):return form(req,'alert',data)
 from backend.document_workflow import install as install_document_workflow
 install_document_workflow(app,engine,actor,MODE)
 from backend.workspace_review import install as install_workspace_review
