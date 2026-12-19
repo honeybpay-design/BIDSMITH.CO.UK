@@ -409,6 +409,12 @@ from backend.document_workflow import install as install_document_workflow
 install_document_workflow(app,engine,actor,MODE)
 from backend.workspace_review import install as install_workspace_review
 install_workspace_review(app,engine,actor,MODE)
+from backend.trust_features import install as install_trust_features
+def audit_list(c,owner):
+    rows=c.execute(select(audit.c.action,audit.c.target,audit.c.created).where(audit.c.owner==owner)).all()
+    return [{'action':a,'target':tg,'created':cr} for a,tg,cr in rows]
+install_trust_features(app,{'tx':tx,'actor':actor,'put':put,'save':save,'get':get,'list_for':list_for,
+ 'audit_event':audit_event,'audit_list':audit_list,'now':now,'fail':fail})
 from backend.billing import install as install_billing
 install_billing(app,{'tx':tx,'actor':actor,'records':records,'put':put,'save':save,'get':get,
  'audit_event':audit_event,'digest':digest,'now':now,'fail':fail,'rate_limit':rate_limit,

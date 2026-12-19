@@ -42,14 +42,14 @@ const readiness = [
   ["Early-access form", "Ready now", "Every request is saved for us to read. Nothing is sent to anyone else."],
   ["Team workspace: private sign-in, bids list and team members", "Ready now", "Each account sees only its own bids and team."],
   ["Deleting your information on request", "Ready now", "Contact us and we will remove it. Self-service deletion is planned."],
-  ["Tender reading and compliance matrix", "Planned for the 2027 pilot", "Not available yet."],
-  ["Evidence vault and cited AI drafting", "Planned for the 2027 pilot", "Not available yet. No AI features run on your data today."],
-  ["Review, named-person approval and export", "Planned for the 2027 pilot", "Word and PDF packs with an evidence manifest."],
-  ["Audit trail you can see", "Planned for the 2027 pilot", "Who did what, and when."],
-  ["Download all your data", "Planned for the 2027 pilot", "Self-service export."],
-  ["Document scanning gates", "Planned for the 2027 pilot", "The four gates described above."],
+  ["Tender reading and compliance matrix", "Ready now", "Paste tender text in your workspace; requirements, deadlines, evidence and scoring rules become matrix rows you can mark met."],
+  ["Evidence vault and cited AI drafting", "Ready now", "Evidence is stored in your workspace vault. Drafts use only sentences from your evidence, each with a citation, or say evidence is missing instead of guessing."],
+  ["Review, named-person approval and export", "Ready now", "A different named person must approve before Word and PDF packs with an evidence manifest can be downloaded."],
+  ["Audit trail you can see", "Ready now", "Your workspace shows who did what, and when."],
+  ["Download all your data", "Ready now", "Self-service JSON export of your workspace data and audit trail."],
+  ["Document scanning gates", "Ready now", "Evidence is checked for type and size, malware markers, readable text, and secrets or personal-data patterns before it is stored. Blocked documents are not saved."],
   ["Managed UK hosting and organisation sign-in", "Planned for the 2027 pilot", "To be confirmed and published before launch."],
-  ["Compliance tracker alerts", "Planned for the 2027 pilot", "Rule changes explained for your bids."],
+  ["Compliance tracker alerts", "Ready now", "Alerts for deadlines within 14 days, open mandatory requirements, and recorded rule changes."],
 ];
 
 const aiPoints = [
@@ -64,8 +64,8 @@ const protections = [
   ["Encrypted connections", "Ready now", "Information travelling between your browser and BidSmith is encrypted."],
   ["UK hosting", "Planned for the pilot", "The pilot is planned to be hosted in the UK. We will publish where, and who our suppliers are, before launch."],
   ["Encryption of stored documents", "Planned for the pilot", "Tender documents and evidence are designed to be encrypted when stored."],
-  ["Audit trail you can see", "Planned for the pilot", "A record of who did what and when, which you can read and check."],
-  ["Export your data any time", "Planned for the pilot", "A self-service export. Until then, ask us and we will provide your information."],
+  ["Audit trail you can see", "Ready now", "A record of who did what and when, which you can read and check in your workspace."],
+  ["Export your data any time", "Ready now", "A self-service JSON export from your workspace."],
 ];
 
 const roadmap = [

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import * as api from "../lib/api.js";
 import EvidenceReview from "./EvidenceReview.tsx";
+import TrustFeatures from "./TrustFeatures.jsx";
 import { Link } from "react-router";
 import { Logo, Words } from "../components/ui.jsx";
 import SiteFooter from "../components/SiteFooter.jsx";
@@ -908,7 +909,7 @@ function Settings({ user, onUser }) {
 
         <section aria-labelledby="audit-h" className="rounded-xl border border-line bg-card p-6">
           <h2 id="audit-h" className="text-xl font-bold">Audit history</h2>
-          <p className="mt-2 leading-relaxed text-muted">A readable record of who did what, and when, is planned for the pilot and is not available yet. <Link to="/trust" className="text-link font-semibold text-ember-deep">See what is ready and what is planned</Link>.</p>
+          <p className="mt-2 leading-relaxed text-muted">A readable record of who did what, and when, is in Compliance tools, together with download-all-data. <Link to="/trust" className="text-link font-semibold text-ember-deep">See what is ready and what is planned</Link>.</p>
         </section>
       </div>
     </div>
@@ -920,6 +921,7 @@ const NAV = [
   ["bids", "Bids", Briefcase],
   ["tenders", "Find a tender", CalendarClock],
   ["evidence", "Evidence review", ShieldCheck],
+  ["trust", "Compliance tools", CheckCircle],
   ["team", "Team", Users],
   ["settings", "Settings", Settings2],
 ];
@@ -950,7 +952,7 @@ function Dashboard({ user, onSignOut, onUser }) {
   useEffect(() => { reload(); }, [reload]);
 
   const first = (user.name || "there").split(" ")[0];
-  const titles = { overview: `Welcome, ${first}.`, bids: "Your bids", tenders: "Find a tender", evidence: "Evidence review", team: "Your team", settings: "Settings" };
+  const titles = { overview: `Welcome, ${first}.`, bids: "Your bids", tenders: "Find a tender", evidence: "Evidence review", trust: "Compliance tools", team: "Your team", settings: "Settings" };
 
   const item = ([id, label, Icon]) => (
     <button
@@ -1002,6 +1004,7 @@ function Dashboard({ user, onSignOut, onUser }) {
           {tab === "bids" && <Bids user={user} team={team} bids={bids} reload={reload} />}
           {tab === "tenders" && <TenderSearch bids={bids} reload={reload} go={setTab} />}
           {tab === "evidence" && <EvidenceReview />}
+          {tab === "trust" && <TrustFeatures />}
           {tab === "team" && <Team user={user} team={team} reload={reload} />}
           {tab === "settings" && <Settings user={user} onUser={onUser} />}
         </div>

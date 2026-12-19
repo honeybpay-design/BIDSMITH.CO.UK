@@ -89,3 +89,19 @@ export const billing = {
   checkout: (priceId) => request("/v1/billing/checkout", { method: "POST", body: { price_id: priceId } }),
   portal: () => request("/v1/billing/portal", { method: "POST", body: {} }),
 };
+
+export const trust = {
+  readTender: (title, text) => request("/v1/tender-reading", { method: "POST", body: { title, text } }),
+  matrices: () => request("/v1/compliance-matrix"),
+  patchRow: (mid, rowId, data) => request(`/v1/compliance-matrix/${mid}/rows/${rowId}`, { method: "PATCH", body: data }),
+  scan: (name, text) => request("/v1/document-scan", { method: "POST", body: { name, text } }),
+  addEvidence: (title, text) => request("/v1/evidence", { method: "POST", body: { title, text } }),
+  evidence: () => request("/v1/evidence"),
+  makeDraft: (question) => request("/v1/drafts", { method: "POST", body: { question } }),
+  drafts: () => request("/v1/drafts"),
+  makeReview: (draft_id, reviewer_name) => request("/v1/reviews", { method: "POST", body: { draft_id, reviewer_name } }),
+  reviews: () => request("/v1/reviews"),
+  decide: (rid, decision, reviewer_name) => request(`/v1/reviews/${rid}/decision`, { method: "POST", body: { decision, reviewer_name } }),
+  alerts: () => request("/v1/compliance-alerts"),
+  auditTrail: () => request("/v1/audit-trail"),
+};
