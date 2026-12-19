@@ -444,6 +444,9 @@ def audit_list(c,owner):
     return [{'action':a,'target':tg,'created':cr} for a,tg,cr in rows]
 install_trust_features(app,{'tx':tx,'actor':actor,'put':put,'save':save,'get':get,'list_for':list_for,
  'audit_event':audit_event,'audit_list':audit_list,'now':now,'fail':fail})
+from backend.bid_tools import install as install_bid_tools
+install_bid_tools(app,{'tx':tx,'actor':actor,'put':put,'save':save,'get':get,'list_for':list_for,
+ 'audit_event':audit_event,'now':now,'fail':fail})
 from backend.billing import install as install_billing
 install_billing(app,{'tx':tx,'actor':actor,'records':records,'put':put,'save':save,'get':get,
  'audit_event':audit_event,'digest':digest,'now':now,'fail':fail,'rate_limit':rate_limit,

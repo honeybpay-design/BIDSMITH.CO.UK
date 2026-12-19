@@ -105,3 +105,9 @@ export const trust = {
   alerts: () => request("/v1/compliance-alerts"),
   auditTrail: () => request("/v1/audit-trail"),
 };
+
+export const bidTools = {
+  list: () => request("/v1/bid-tools"),
+  create: (title, filename, text) => request("/v1/bid-tools", { method: "POST", body: { title, filename, text } }),
+  patch: (id, data) => request(`/v1/bid-tools/${encodeURIComponent(id)}`, { method: "PATCH", body: data }),
+};

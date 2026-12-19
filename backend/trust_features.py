@@ -250,7 +250,7 @@ class RuleIn(Model):
     effective: str = Field(max_length=40)
     summary: str = Field("", max_length=1000)
 
-KINDS = ["profile", "bid", "directory", "matrix", "evidence", "draft", "review", "rule"]
+KINDS = ["profile", "bid", "directory", "matrix", "evidence", "draft", "review", "rule", "bidtool"]
 
 def install(app, ctx):
     tx, actor, put, save, get = ctx["tx"], ctx["actor"], ctx["put"], ctx["save"], ctx["get"]

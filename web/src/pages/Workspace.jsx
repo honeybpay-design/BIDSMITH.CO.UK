@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import * as api from "../lib/api.js";
 import EvidenceReview from "./EvidenceReview.tsx";
 import TrustFeatures from "./TrustFeatures.jsx";
+import BidTools from "./BidTools.jsx";
 import { Link } from "react-router";
 import { Logo, Words } from "../components/ui.jsx";
 import SiteFooter from "../components/SiteFooter.jsx";
@@ -921,6 +922,7 @@ const NAV = [
   ["bids", "Bids", Briefcase],
   ["tenders", "Find a tender", CalendarClock],
   ["evidence", "Evidence review", ShieldCheck],
+  ["bidtools", "Bid tools", Briefcase],
   ["trust", "Compliance tools", CheckCircle],
   ["team", "Team", Users],
   ["settings", "Settings", Settings2],
@@ -952,7 +954,7 @@ function Dashboard({ user, onSignOut, onUser }) {
   useEffect(() => { reload(); }, [reload]);
 
   const first = (user.name || "there").split(" ")[0];
-  const titles = { overview: `Welcome, ${first}.`, bids: "Your bids", tenders: "Find a tender", evidence: "Evidence review", trust: "Compliance tools", team: "Your team", settings: "Settings" };
+  const titles = { overview: `Welcome, ${first}.`, bids: "Your bids", tenders: "Find a tender", evidence: "Evidence review", bidtools: "Bid tools", trust: "Compliance tools", team: "Your team", settings: "Settings" };
 
   const item = ([id, label, Icon]) => (
     <button
@@ -1004,6 +1006,7 @@ function Dashboard({ user, onSignOut, onUser }) {
           {tab === "bids" && <Bids user={user} team={team} bids={bids} reload={reload} />}
           {tab === "tenders" && <TenderSearch bids={bids} reload={reload} go={setTab} />}
           {tab === "evidence" && <EvidenceReview />}
+          {tab === "bidtools" && <BidTools />}
           {tab === "trust" && <TrustFeatures />}
           {tab === "team" && <Team user={user} team={team} reload={reload} />}
           {tab === "settings" && <Settings user={user} onUser={onUser} />}
