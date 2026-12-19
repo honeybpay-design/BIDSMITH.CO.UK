@@ -78,9 +78,9 @@ export default function Layout() {
       </div>
 
       <header ref={headerRef} className="relative z-40 border-b border-line bg-white shadow-sm">
-        <Container className="flex h-20 items-center justify-between gap-3 sm:gap-6">
+        <Container className="flex h-24 sm:h-28 items-center justify-between gap-3 sm:gap-6">
           <Link to="/" className="min-w-0 shrink rounded-md" aria-label="BidSmith.co.uk home">
-            <Logo className="h-[46px] sm:h-14" />
+            <Logo className="h-16 sm:h-20 lg:h-24" />
           </Link>
           <nav aria-label="Main" className="hidden items-center gap-5 xl:flex">
             {nav.map((n) => (
