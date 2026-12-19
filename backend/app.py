@@ -240,6 +240,26 @@ def opportunities(q: str = Query('', max_length=200), limit: int = Query(25, ge=
             fail(503,'Notice register unavailable')
     with tx() as conn:
         return search(conn, q, limit, offset)
+@app.get('/v1/tenders')
+def tenders(updatedFrom: str = Query('', max_length=30), updatedTo: str = Query('', max_length=30),
+            limit: int = Query(25, ge=1, le=100), cursor: str = Query('', max_length=500),
+            stages: str = Query('', max_length=50)):
+    from backend.find_a_tender import FindATenderError, list_releases
+    try:
+        return list_releases(updatedFrom or None, updatedTo or None, limit, cursor or None,
+                             [x for x in stages.split(',') if x] or None)
+    except ValueError as e: fail(422, str(e))
+    except FindATenderError as e: fail(e.status, str(e))
+@app.get('/v1/tenders/record/{ocid}')
+def tender_record(ocid: str):
+    from backend.find_a_tender import FindATenderError, get_record_package
+    try: return get_record_package(ocid)
+    except FindATenderError as e: fail(e.status, str(e))
+@app.get('/v1/tenders/{notice_id}')
+def tender_notice(notice_id: str):
+    from backend.find_a_tender import FindATenderError, get_notice
+    try: return get_notice(notice_id)
+    except FindATenderError as e: fail(e.status, str(e))
 @app.get('/v1/auth/login')
 def login(req:Request,intent:str='signin',organisation:str=''):
     rate_limit(req,'auth-login',20)
